@@ -141,7 +141,7 @@ def manhattan_similarity_exp(u: np.ndarray, v: np.ndarray) -> np.floating:
 
 
 def manhattan_similarity_log(u: np.ndarray, v: np.ndarray) -> np.floating:
-    return 1 / 1 + np.log(1 + manhattan_distance(u, v))
+    return 1 / (1 + np.log(1 + manhattan_distance(u, v)))
 
 
 def cosine_similarity(u: np.ndarray, v: np.ndarray) -> np.floating:
