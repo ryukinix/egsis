@@ -199,7 +199,7 @@ class LabeledComponentUnfolding:
             label = G.nodes[node].get("label", 0)
             cls = label - 1
             if label != 0:
-                labels[cls, idx] = label
+                labels[cls, idx] = 1
         particles = labels * population * self.scale_particles
         logger.debug(f"n0: \n{particles}")
         return particles

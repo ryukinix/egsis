@@ -89,3 +89,16 @@ def test_lcu_particle_generation_rho_sums_to_one():
     assert abs(rho_c1.sum() - 1.0) < 1e-9
     assert rho_c0[1] == 0 and rho_c0[2] == 0
     assert rho_c1[0] == 0 and rho_c1[1] == 0 and rho_c1[3] == 0
+
+
+def test_lcu_n0_no_class_id_bias():
+    G = nx.Graph()
+    G.add_node(0, label=1)
+    G.add_node(1, label=0)
+    G.add_node(2, label=2)
+    G.add_edges_from([(0, 1, {"weight": 1.0}), (1, 2, {"weight": 1.0})])
+    lcu = LCU(n_classes=2, competition_level=1, max_iter=1)
+    lcu.init(G)
+    n0 = lcu.n0(G)
+    # Nodes 0 (class 1) and 2 (class 2) have identical degree, so equal initial particles
+    assert n0[0, 0] == n0[1, 2]
