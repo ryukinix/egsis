@@ -1,4 +1,4 @@
-from typing import Dict, Set, Callable, Tuple
+from typing import Dict, Set, Callable, Tuple, Optional
 
 import numpy
 import networkx
@@ -68,17 +68,24 @@ def compute_node_features(
     graph: networkx.Graph,
     img: numpy.ndarray,
     segments: numpy.ndarray,
-    feature_method: features.FeaturesMethods
+    feature_method: features.FeaturesMethods,
+    crop_image: bool = True,
+    erase_color: Optional[int] = None,
 ) -> networkx.Graph:
-    centroids = superpixels.superpixel_centroids(segments)
-    max_radius = superpixels.superpixels_max_radius(segments, centroids)
+    centroids = superpixels.superpixel_centroids(segments) if crop_image else None
+    max_radius = (
+        superpixels.superpixels_max_radius(segments, centroids)
+        if crop_image and centroids is not None
+        else None
+    )
     for v in graph.nodes:
         graph.nodes[v]["features"] = features.feature_extraction_segment(
             img=img,
             segments=segments,
             label=v,
             max_radius=max_radius,
-            centroid=centroids[v],
+            centroid=centroids[v] if centroids is not None else None,
+            erase_color=erase_color,
             feature_method=feature_method
         )
     return graph

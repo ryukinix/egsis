@@ -191,7 +191,8 @@ def feature_extraction_segment(
         image_segment = get_segment_by_label(
             img,
             segments,
-            label
+            label,
+            erase_color=erase_color
         )
     # logger.debug(f"img: {image_segment}")
     return feature_functions[feature_method](image_segment)
