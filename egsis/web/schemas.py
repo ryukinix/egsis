@@ -25,10 +25,14 @@ class SegmentationParams(SuperpixelParams):
     feature_extraction: FeatureMethodLiteral = "cielab_grad"
     feature_similarity: SimilarityLiteral = "adaptive_rbf"
     feature_rbf_scale: float = Field(default=0.5, ge=0.05, le=5.0)
+    feature_border_contrast_weight: bool = True
+    feature_border_scale: float = Field(default=0.5, ge=0.05, le=5.0)
     lcu_competition_level: float = Field(default=1.0, ge=0.0, le=1.0)
     lcu_max_iter: int = Field(default=100, ge=1, le=500)
     lcu_weighted_degree: bool = True
     lcu_weighted_vote: bool = True
+    lcu_balanced_budget: bool = True
+    lcu_boundary_attenuation: float = Field(default=1.0, ge=0.0, le=3.0)
     record_history: bool = False
     max_history_frames: int = Field(default=36, ge=5, le=120)
 

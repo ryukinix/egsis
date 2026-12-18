@@ -69,11 +69,16 @@ class EGSIS:
         feature_extraction: features.FeaturesMethods = "cielab_grad",
         feature_similarity: str = "adaptive_rbf",
         feature_rbf_scale: float = 0.5,
+        feature_border_contrast_weight: bool = True,
+        feature_border_scale: float = 0.5,
         network_build_method: str = "neighbors",
         lcu_competition_level: float = 1,
         lcu_max_iter: int = 100,
         lcu_weighted_degree: bool = True,
         lcu_weighted_vote: bool = True,
+        lcu_balanced_budget: bool = True,
+        lcu_boundary_attenuation: float = 1.0,
+        lcu_vote_affinity_power: float = 0.0,
         lcu_record_history: bool = False,
         lcu_max_history_frames: int = 40,
     ):
@@ -87,15 +92,20 @@ class EGSIS:
         self.feature_similarity_name = feature_similarity
         self.feature_similarity = (
             None
-            if feature_similarity == "adaptive_rbf"
+            if feature_similarity in ("adaptive_rbf", "self_tuning_rbf")
             else similarity_functions[feature_similarity]
         )
         self.feature_rbf_scale = feature_rbf_scale
+        self.feature_border_contrast_weight = feature_border_contrast_weight
+        self.feature_border_scale = feature_border_scale
         self.network_build_method = network_build_method
         self.lcu_competition_level = lcu_competition_level
         self.lcu_max_iter = lcu_max_iter
         self.lcu_weighted_degree = lcu_weighted_degree
         self.lcu_weighted_vote = lcu_weighted_vote
+        self.lcu_balanced_budget = lcu_balanced_budget
+        self.lcu_boundary_attenuation = lcu_boundary_attenuation
+        self.lcu_vote_affinity_power = lcu_vote_affinity_power
         self.lcu_record_history = lcu_record_history
         self.lcu_max_history_frames = lcu_max_history_frames
         self.lcu_model: Optional[lcu.LabeledComponentUnfolding] = None
@@ -144,10 +154,22 @@ class EGSIS:
                 graph=G,
                 rbf_scale=self.feature_rbf_scale,
             )
+        elif self.feature_similarity_name == "self_tuning_rbf":
+            complex_networks.compute_edge_weights_self_tuning_rbf(
+                graph=G,
+                rbf_scale=self.feature_rbf_scale,
+            )
         else:
             complex_networks.compute_edge_weights(
                 graph=G,
                 similarity_function=self.feature_similarity,  # type: ignore
+            )
+        if self.feature_border_contrast_weight:
+            complex_networks.apply_border_contrast_barrier(
+                graph=G,
+                img=X,
+                segments=segments,
+                border_scale=self.feature_border_scale,
             )
         logger.info("Complex networks: compute node weights finished.")
         return G
@@ -185,6 +207,9 @@ class EGSIS:
             n_classes=n_classes,
             weighted_degree=self.lcu_weighted_degree,
             weighted_vote=self.lcu_weighted_vote,
+            balanced_budget=self.lcu_balanced_budget,
+            boundary_attenuation=self.lcu_boundary_attenuation,
+            vote_affinity_power=self.lcu_vote_affinity_power,
             record_history=self.lcu_record_history,
             max_history_frames=self.lcu_max_history_frames,
         )

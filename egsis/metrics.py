@@ -1,4 +1,6 @@
 import numpy as np
+from scipy.ndimage import binary_dilation
+from skimage.segmentation import find_boundaries
 
 
 def _check_if_they_are_binarized(y_true: np.ndarray, y_pred: np.ndarray):
@@ -69,3 +71,59 @@ def precision(y_true: np.ndarray, y_pred: np.ndarray) -> float:
     tp = (y_true & y_pred).sum()
     fp = ((y_true | y_pred) - y_true).sum()
     return tp / (tp + fp)
+
+
+def boundary_band_mask(y_true: np.ndarray, band_px: int = 3) -> np.ndarray:
+    """Return boolean mask of pixels within `band_px` pixels of the ground-truth contour."""
+    _check_if_they_are_binarized(y_true, y_true)
+    contour = find_boundaries(y_true.astype(np.uint8), mode="thick")
+    if band_px <= 1:
+        return contour
+    return binary_dilation(contour, iterations=band_px - 1)
+
+
+def boundary_error_rate(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    band_px: int = 3,
+) -> float:
+    """Fraction of misclassified pixels strictly inside the contour band."""
+    _check_if_they_are_binarized(y_true, y_pred)
+    band = boundary_band_mask(y_true, band_px=band_px)
+    total = int(band.sum())
+    if total == 0:
+        return 0.0
+    errors = int((y_true[band] != y_pred[band]).sum())
+    return errors / total
+
+
+def boundary_iou(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    band_px: int = 3,
+) -> float:
+    """IoU restricted to pixels inside the ground-truth contour band."""
+    _check_if_they_are_binarized(y_true, y_pred)
+    band = boundary_band_mask(y_true, band_px=band_px)
+    gt = y_true[band].astype(bool)
+    pr = y_pred[band].astype(bool)
+    union = int((gt | pr).sum())
+    if union == 0:
+        return 1.0
+    return int((gt & pr).sum()) / union
+
+
+def boundary_f1(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    band_px: int = 3,
+) -> float:
+    """F1 score restricted to pixels inside the ground-truth contour band."""
+    _check_if_they_are_binarized(y_true, y_pred)
+    band = boundary_band_mask(y_true, band_px=band_px)
+    gt = y_true[band].astype(bool)
+    pr = y_pred[band].astype(bool)
+    denom = int(gt.sum()) + int(pr.sum())
+    if denom == 0:
+        return 1.0
+    return (2 * int((gt & pr).sum())) / denom

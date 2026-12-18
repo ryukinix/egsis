@@ -47,6 +47,12 @@ class LabeledComponentUnfolding:
         max_iter: int = 500,
         weighted_degree: bool = False,
         weighted_vote: bool = False,
+        balanced_budget: bool = True,
+        boundary_attenuation: float = 1.0,
+        vote_affinity_power: float = 0.0,
+        min_edge_weight: float = 1e-12,
+        survival_floor: float = 0.05,
+        barrier_floor: float = 0.02,
         record_history: bool = False,
         max_history_frames: int = 40,
         max_flows_per_frame: int = 240,
@@ -59,6 +65,12 @@ class LabeledComponentUnfolding:
         self.scale_particles = scale_particles
         self.weighted_degree = weighted_degree
         self.weighted_vote = weighted_vote
+        self.balanced_budget = balanced_budget
+        self.boundary_attenuation = max(0.0, float(boundary_attenuation))
+        self.vote_affinity_power = max(0.0, float(vote_affinity_power))
+        self.min_edge_weight = max(0.0, float(min_edge_weight))
+        self.survival_floor = float(np.clip(survival_floor, 0.0, 0.5))
+        self.barrier_floor = float(np.clip(barrier_floor, 0.0, 1.0))
         self.record_history = record_history
         self.max_history_frames = max(2, int(max_history_frames))
         self.max_flows_per_frame = max(10, int(max_flows_per_frame))
@@ -74,6 +86,7 @@ class LabeledComponentUnfolding:
         self._node_to_idx: dict = {}
         self._u_idx: np.ndarray
         self._v_idx: np.ndarray
+        self._w_u: np.ndarray
         self._dom_u: np.ndarray
         hyperparams = ", ".join([
             f"{k}={v}" for k, v in {
@@ -109,8 +122,11 @@ class LabeledComponentUnfolding:
         u = np.array([self._node_to_idx[i] for i, _, _ in edges], dtype=np.int64)
         v = np.array([self._node_to_idx[j] for _, j, _ in edges], dtype=np.int64)
         w = np.array([float(d.get("weight", 1.0)) for _, _, d in edges], dtype=np.float64)
+        if self.min_edge_weight > 0.0:
+            w = np.maximum(w, self.min_edge_weight)
         self._u_idx = u
         self._v_idx = v
+        self._w_u = w
 
         n_undir = len(u)
         src_e = np.concatenate([u, v])
@@ -125,16 +141,28 @@ class LabeledComponentUnfolding:
         w_deg = np.bincount(src_e, weights=w_e, minlength=n_nodes)
         deg = w_deg if self.weighted_degree else raw_deg
         walk_e = w_e / np.where(deg > 0, deg, 1.0)[src_e]
+        if self.boundary_attenuation > 0.0:
+            bf = self.barrier_floor
+            edge_barrier_e = bf + (1.0 - bf) * (
+                np.clip(w_e, 0.0, 1.0) ** self.boundary_attenuation
+            )
+        else:
+            edge_barrier_e = np.ones_like(w_e)
 
         n0 = np.zeros((self.n_classes, n_nodes), dtype=np.float64)
         rho = np.zeros((self.n_classes, n_nodes), dtype=np.float64)
         allowed_e = np.ones((self.n_classes, len(src_e)), dtype=np.float64)
         for c in range(self.n_classes):
             src_mask = labels == (c + 1)
-            n0[c, src_mask] = raw_deg[src_mask] * self.scale_particles
             s_sum = raw_deg[src_mask].sum()
             if s_sum > 0:
                 rho[c, src_mask] = raw_deg[src_mask] / s_sum
+            if self.balanced_budget and s_sum > 0:
+                n0[c, src_mask] = rho[c, src_mask] * (
+                    self.scale_particles * n_nodes / self.n_classes
+                )
+            else:
+                n0[c, src_mask] = raw_deg[src_mask] * self.scale_particles
             forb = (labels[dst_e] != 0) & (labels[dst_e] != (c + 1))
             allowed_e[c, forb] = 0.0
 
@@ -175,9 +203,14 @@ class LabeledComponentUnfolding:
                 default_sigma,
             )
             # Eq. 2.9: p_ij^c(X(t)) = (a_ij / deg(v_i)) * (1 - lambda * sigma_ij^c)
-            surv_u = 1.0 - self.competition_level * sigma_u
+            # Optional V2 boundary attenuation multiplies survival by w_ij^alpha,
+            # with a small survival_floor to prevent complete particle extinction.
+            surv_u = np.maximum(
+                1.0 - self.competition_level * sigma_u,
+                self.survival_floor,
+            )
             surv_e = np.concatenate([surv_u, surv_u], axis=1)
-            P_e = walk_e[None, :] * surv_e * allowed_e
+            P_e = walk_e[None, :] * edge_barrier_e[None, :] * surv_e * allowed_e
             next_N_e = n[:, src_e] * P_e
             deficit = np.maximum(0.0, (n0 - n).sum(axis=1))
             next_n = rho * deficit[:, None]
@@ -366,14 +399,57 @@ class LabeledComponentUnfolding:
         if self.weighted_vote and hasattr(self, "_dom_u") and len(self._u_idx) > 0:
             scores = np.zeros((self.n_classes, n_nodes), dtype=np.float64)
             valid_u = self._dom_u.sum(axis=0) > 0
+            if self.vote_affinity_power > 0.0 and hasattr(self, "_w_u"):
+                aff_u = np.clip(self._w_u, 0.0, 1.0) ** self.vote_affinity_power
+            else:
+                aff_u = np.ones(len(self._u_idx), dtype=np.float64)
             for c in range(self.n_classes):
-                w_vote = np.where(valid_u, self._dom_u[c], 0.0)
+                w_vote = np.where(valid_u, self._dom_u[c] * aff_u, 0.0)
                 scores[c] += np.bincount(self._u_idx, weights=w_vote, minlength=n_nodes)
                 scores[c] += np.bincount(self._v_idx, weights=w_vote, minlength=n_nodes)
+            assigned = np.array(
+                [G_pred.nodes[node].get("label", 0) for node in self._node_list],
+                dtype=np.int64,
+            )
+            score_totals = scores.sum(axis=0)
+            reached = (assigned == 0) & (score_totals > 0.0)
+            assigned[reached] = np.argmax(scores[:, reached], axis=0) + 1
+
+            # Affinity-weighted propagation fallback for any unreached vertices
+            # (e.g. when max_iter < graph diameter or extreme edge bottlenecks)
+            unclassified = assigned == 0
+            if np.any(unclassified):
+                w_prop = self._w_u if hasattr(self, "_w_u") else np.ones(len(self._u_idx))
+                for _ in range(n_nodes):
+                    if not np.any(unclassified):
+                        break
+                    prop_scores = np.zeros((self.n_classes, n_nodes), dtype=np.float64)
+                    for c in range(self.n_classes):
+                        cls_id = c + 1
+                        u_has = assigned[self._u_idx] == cls_id
+                        v_has = assigned[self._v_idx] == cls_id
+                        if np.any(u_has):
+                            prop_scores[c] += np.bincount(
+                                self._v_idx[u_has],
+                                weights=w_prop[u_has],
+                                minlength=n_nodes,
+                            )
+                        if np.any(v_has):
+                            prop_scores[c] += np.bincount(
+                                self._u_idx[v_has],
+                                weights=w_prop[v_has],
+                                minlength=n_nodes,
+                            )
+                    newly = unclassified & (prop_scores.sum(axis=0) > 0.0)
+                    if not np.any(newly):
+                        break
+                    assigned[newly] = np.argmax(prop_scores[:, newly], axis=0) + 1
+                    unclassified = assigned == 0
+
+            # Disconnected components with zero labeled vertices fallback to class 1
+            assigned[assigned == 0] = 1
             for idx, node in enumerate(self._node_list):
-                if G_pred.nodes[node].get("label", 0) != 0:
-                    continue
-                G_pred.nodes[node]["label"] = int(np.argmax(scores[:, idx])) + 1
+                G_pred.nodes[node]["label"] = int(assigned[idx])
             return G_pred
 
         neighbors_classes = np.zeros(shape=(self.n_classes, n_nodes))
@@ -441,13 +517,35 @@ class LabeledComponentUnfolding:
         # Preserve labeled sources
         dom_cls = np.where(labels > 0, labels, dom_cls)
 
+        # On the final iteration, fill any remaining unreached vertices via affinity propagation
+        # so the final animation frame matches classify_vertexes with zero unclassified regions.
+        if iteration >= self.max_iter and np.any(dom_cls == 0):
+            w_prop = self._w_u if hasattr(self, "_w_u") else np.ones(n_undir, dtype=np.float64)
+            for _ in range(n_nodes):
+                uncls = dom_cls == 0
+                if not np.any(uncls):
+                    break
+                prop = np.zeros((self.n_classes, n_nodes), dtype=np.float64)
+                for c in range(self.n_classes):
+                    cid = c + 1
+                    uh = dom_cls[u] == cid
+                    vh = dom_cls[v] == cid
+                    if np.any(uh):
+                        prop[c] += np.bincount(v[uh], weights=w_prop[uh], minlength=n_nodes)
+                    if np.any(vh):
+                        prop[c] += np.bincount(u[vh], weights=w_prop[vh], minlength=n_nodes)
+                newly = uncls & (prop.sum(axis=0) > 0.0)
+                if not np.any(newly):
+                    break
+                dom_cls[newly] = np.argmax(prop[:, newly], axis=0) + 1
+
         # Energy reflects domination confidence (0 if unreached, 110..255 if dominated)
         max_vote = node_votes.max(axis=0)
         confidence = np.where(vote_totals > 0.0, max_vote / np.where(vote_totals > 0.0, vote_totals, 1.0), 0.0)
         energy_u8 = np.where(
             vote_totals > 0.0,
             np.round(110.0 + confidence * 145.0),
-            0,
+            np.where(dom_cls > 0, 140, 0),
         ).astype(np.int64)
         energy_u8[labels > 0] = 255
 

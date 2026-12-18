@@ -2,6 +2,7 @@ from typing import Dict, Callable, Tuple, Optional
 
 import numpy
 import networkx
+from skimage.color import rgb2lab
 
 from egsis import superpixels
 from egsis import features
@@ -143,6 +144,96 @@ def compute_edge_weights_adaptive_rbf(
         for edge, w in zip(edges, weights)
     }
     networkx.set_edge_attributes(graph, similarities, "weight")
+    return graph
+
+
+def compute_edge_weights_self_tuning_rbf(
+    graph: networkx.Graph,
+    rbf_scale: float = 1.0,
+) -> networkx.Graph:
+    """Self-tuning local RBF (Zelnik-Manor & Perona): exp(-d_ij^2 / (2 * sigma_i * sigma_j))."""
+    edges = list(graph.edges)
+    if not edges:
+        return graph
+    node_dists: Dict[int, list] = {int(n): [] for n in graph.nodes}
+    edge_dists = []
+    for vi, vj in edges:
+        d = float(numpy.linalg.norm(
+            graph.nodes[vi]["features"] - graph.nodes[vj]["features"]
+        ))
+        edge_dists.append(d)
+        node_dists[int(vi)].append(d)
+        node_dists[int(vj)].append(d)
+
+    global_med = max(float(numpy.median(edge_dists)), 1e-6)
+    local_sigma: Dict[int, float] = {}
+    for n, ds in node_dists.items():
+        s = float(numpy.median(ds)) if ds else global_med
+        local_sigma[n] = max(s * rbf_scale, 1e-6)
+
+    similarities = {}
+    for (vi, vj), d in zip(edges, edge_dists):
+        denom = 2.0 * local_sigma[int(vi)] * local_sigma[int(vj)]
+        similarities[(vi, vj)] = float(numpy.exp(-(d * d) / max(denom, 1e-12)))
+    networkx.set_edge_attributes(graph, similarities, "weight")
+    return graph
+
+
+def apply_border_contrast_barrier(
+    graph: networkx.Graph,
+    img: numpy.ndarray,
+    segments: numpy.ndarray,
+    border_scale: float = 0.5,
+) -> networkx.Graph:
+    """Attenuate edge weights using direct CIELAB contrast across shared border pixels."""
+    edges = list(graph.edges)
+    if not edges:
+        return graph
+
+    lab = rgb2lab(img)
+    pair_chunks = []
+    diff_chunks = []
+
+    if segments.shape[0] > 1:
+        v_mask = segments[:-1, :] != segments[1:, :]
+        if numpy.any(v_mask):
+            p = numpy.stack([segments[:-1, :][v_mask], segments[1:, :][v_mask]], axis=1)
+            d = numpy.linalg.norm(lab[:-1, :][v_mask] - lab[1:, :][v_mask], axis=1)
+            pair_chunks.append(p)
+            diff_chunks.append(d)
+
+    if segments.shape[1] > 1:
+        h_mask = segments[:, :-1] != segments[:, 1:]
+        if numpy.any(h_mask):
+            p = numpy.stack([segments[:, :-1][h_mask], segments[:, 1:][h_mask]], axis=1)
+            d = numpy.linalg.norm(lab[:, :-1][h_mask] - lab[:, 1:][h_mask], axis=1)
+            pair_chunks.append(p)
+            diff_chunks.append(d)
+
+    if not pair_chunks:
+        return graph
+
+    pairs = numpy.vstack(pair_chunks)
+    pairs.sort(axis=1)
+    diffs = numpy.concatenate(diff_chunks)
+
+    # Encode (u, v) into single int64 key for fast vectorized aggregation
+    max_id = int(segments.max()) + 1
+    keys = pairs[:, 0].astype(numpy.int64) * max_id + pairs[:, 1].astype(numpy.int64)
+    uniq_keys, inv, counts = numpy.unique(keys, return_inverse=True, return_counts=True)
+    mean_diffs = numpy.bincount(inv, weights=diffs) / numpy.maximum(counts, 1)
+
+    sigma_b = max(float(numpy.median(mean_diffs)) * border_scale, 1e-6)
+    border_aff = numpy.exp(-(mean_diffs * mean_diffs) / (2.0 * sigma_b * sigma_b))
+    aff_map = {int(k): float(a) for k, a in zip(uniq_keys.tolist(), border_aff.tolist())}
+
+    updated = {}
+    for vi, vj in edges:
+        a, b = (int(vi), int(vj)) if int(vi) < int(vj) else (int(vj), int(vi))
+        k = a * max_id + b
+        factor = aff_map.get(k, 1.0)
+        updated[(vi, vj)] = float(graph.edges[vi, vj].get("weight", 1.0)) * factor
+    networkx.set_edge_attributes(graph, updated, "weight")
     return graph
 
 
