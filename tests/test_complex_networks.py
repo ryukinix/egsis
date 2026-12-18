@@ -38,3 +38,15 @@ def test_draw_complex_network():
             ]
         )
     )
+
+
+def test_compute_edge_weights_adaptive_rbf():
+    G = nx.Graph()
+    G.add_node(0, features=numpy.array([0.0, 0.0]))
+    G.add_node(1, features=numpy.array([0.1, 0.0]))
+    G.add_node(2, features=numpy.array([5.0, 0.0]))
+    G.add_edges_from([(0, 1), (1, 2)])
+    complex_networks.compute_edge_weights_adaptive_rbf(G, rbf_scale=0.5)
+    w01 = G[0][1]["weight"]
+    w12 = G[1][2]["weight"]
+    assert 0.0 < w12 < w01 <= 1.0

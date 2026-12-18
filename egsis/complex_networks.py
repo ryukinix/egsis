@@ -20,32 +20,37 @@ def complex_network_from_segments(segments: numpy.ndarray) -> networkx.Graph:
     -------
     Undirected Graph (networkx.Graph)
     """
+    graph = networkx.Graph()
+    nodes = [int(n) for n in numpy.unique(segments)]
+    graph.add_nodes_from(nodes)
 
-    height, width = segments.shape
-    graph: Dict[int, Set[int]] = dict()
-    for x in range(height):
-        for y in range(width):
-            vertex = segments[x][y]
-            neighbors = set()
-            if x > 0:
-                up = segments[x-1][y]
-                if up != vertex:
-                    neighbors.add(up)
-            if x + 1 < height:
-                down = segments[x+1][y]
-                if down != vertex:
-                    neighbors.add(down)
-            if y > 0:
-                left = segments[x][y-1]
-                if left != vertex:
-                    neighbors.add(left)
-            if y + 1 < width:
-                right = segments[x][y+1]
-                if right != vertex:
-                    neighbors.add(right)
-            graph.setdefault(vertex, set())
-            graph[vertex] |= neighbors
-    return networkx.Graph(graph)
+    edge_chunks = []
+    if segments.shape[0] > 1:
+        v_mask = segments[:-1, :] != segments[1:, :]
+        if numpy.any(v_mask):
+            edge_chunks.append(
+                numpy.stack(
+                    [segments[:-1, :][v_mask], segments[1:, :][v_mask]],
+                    axis=1,
+                )
+            )
+    if segments.shape[1] > 1:
+        h_mask = segments[:, :-1] != segments[:, 1:]
+        if numpy.any(h_mask):
+            edge_chunks.append(
+                numpy.stack(
+                    [segments[:, :-1][h_mask], segments[:, 1:][h_mask]],
+                    axis=1,
+                )
+            )
+
+    if edge_chunks:
+        pairs = numpy.vstack(edge_chunks)
+        pairs.sort(axis=1)
+        unique_edges = numpy.unique(pairs, axis=0)
+        graph.add_edges_from((int(u), int(v)) for u, v in unique_edges)
+
+    return graph
 
 
 def compute_node_labels(
@@ -54,12 +59,28 @@ def compute_node_labels(
     labels: numpy.ndarray
 ) -> networkx.Graph:
     """Add node label based on superpixel and img pixel labels"""
+    flat_s = segments.ravel()
+    flat_y = labels.ravel()
+    nz_mask = flat_y != 0
+    if not numpy.any(nz_mask):
+        for v in graph.nodes:
+            graph.nodes[v]["label"] = 0
+        return graph
+
+    nz_s = flat_s[nz_mask]
+    nz_y = flat_y[nz_mask]
+    classes = [int(c) for c in numpy.unique(nz_y)]
+    max_node = int(max(graph.nodes)) + 1
+    counts = numpy.vstack([
+        numpy.bincount(nz_s, weights=(nz_y == c), minlength=max_node)
+        for c in classes
+    ])
     for v in graph.nodes:
-        graph.nodes[v]["label"] = labeling.get_superpixel_label(
-            label_matrix=labels,
-            superpixels=segments,
-            superpixel=v
-        )
+        col = counts[:, int(v)]
+        if col.max() == 0:
+            graph.nodes[v]["label"] = 0
+        else:
+            graph.nodes[v]["label"] = classes[int(numpy.argmax(col))]
 
     return graph
 
@@ -72,6 +93,17 @@ def compute_node_features(
     crop_image: bool = True,
     erase_color: Optional[int] = None,
 ) -> networkx.Graph:
+    if feature_method == "cielab_grad":
+        node_ids = [int(v) for v in graph.nodes]
+        feats = features.extract_superpixel_features_cielab_grad(
+            img=img,
+            segments=segments,
+            node_ids=node_ids,
+        )
+        for v in graph.nodes:
+            graph.nodes[v]["features"] = feats[int(v)]
+        return graph
+
     centroids = superpixels.superpixel_centroids(segments) if crop_image else None
     max_radius = (
         superpixels.superpixels_max_radius(segments, centroids)
@@ -88,6 +120,30 @@ def compute_node_features(
             erase_color=erase_color,
             feature_method=feature_method
         )
+    return graph
+
+
+def compute_edge_weights_adaptive_rbf(
+    graph: networkx.Graph,
+    rbf_scale: float = 0.5,
+) -> networkx.Graph:
+    """Compute scale-invariant adaptive RBF edge weights using median edge distance."""
+    edges = list(graph.edges)
+    if not edges:
+        return graph
+    dists = numpy.array([
+        float(numpy.linalg.norm(
+            graph.nodes[vi]["features"] - graph.nodes[vj]["features"]
+        ))
+        for vi, vj in edges
+    ])
+    sigma = max(float(numpy.median(dists)) * rbf_scale, 1e-6)
+    weights = numpy.exp(-(dists * dists) / (2.0 * sigma * sigma))
+    similarities = {
+        edge: float(w)
+        for edge, w in zip(edges, weights)
+    }
+    networkx.set_edge_attributes(graph, similarities, "weight")
     return graph
 
 
