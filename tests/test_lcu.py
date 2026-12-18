@@ -201,3 +201,75 @@ def test_lcu_history_covers_entire_connected_graph():
     # At final iteration, all 12 nodes must be dominated (no isolated unreached islands)
     assert all(c > 0 for c in lcu.history[-1]["node_class"])
     assert all(e >= 110 for e in lcu.history[-1]["node_energy"])
+
+
+def test_lcu_balanced_budget_equalizes_class_mass():
+    G = nx.Graph()
+    for i in range(5):
+        G.add_node(i, label=1)
+    G.add_node(5, label=0)
+    G.add_node(6, label=2)
+    for i in range(5):
+        G.add_edge(i, 5, weight=0.5)
+    G.add_edge(5, 6, weight=0.5)
+    lcu = LCU(
+        n_classes=2,
+        competition_level=1.0,
+        max_iter=15,
+        weighted_degree=True,
+        weighted_vote=True,
+        balanced_budget=True,
+    )
+    lcu.fit_predict(G)
+    assert abs(lcu.n[0].sum() - lcu.n[1].sum()) < lcu.n.sum() * 0.5
+
+
+def test_lcu_boundary_attenuation_blocks_weak_edge_leak():
+    G = nx.Graph()
+    # Large class 1 cluster connected weakly (0.05) to class 2 region
+    for i in range(4):
+        G.add_node(i, label=1)
+    G.add_node(4, label=0)
+    G.add_node(5, label=0)
+    G.add_node(6, label=2)
+    for i in range(4):
+        G.add_edge(i, 4, weight=0.95)
+    G.add_edge(4, 5, weight=0.05)  # high-contrast boundary
+    G.add_edge(5, 6, weight=0.95)
+    lcu = LCU(
+        n_classes=2,
+        competition_level=1.0,
+        max_iter=30,
+        weighted_degree=True,
+        weighted_vote=True,
+        boundary_attenuation=1.0,
+    )
+    subs = lcu.fit_predict(G)
+    G_pred = lcu.classify_vertexes(subs)
+    assert G_pred.nodes[4]["label"] == 1
+    assert G_pred.nodes[5]["label"] == 2
+
+
+def test_lcu_vote_affinity_power_prefers_strong_interior_edge():
+    G = nx.Graph()
+    G.add_node(0, label=1)
+    G.add_node(1, label=1)
+    G.add_node(2, label=1)
+    G.add_node(3, label=0)
+    G.add_node(4, label=2)
+    # 3 weak boundary edges to class 1, 1 strong interior edge to class 2
+    G.add_edge(0, 3, weight=0.05)
+    G.add_edge(1, 3, weight=0.05)
+    G.add_edge(2, 3, weight=0.05)
+    G.add_edge(3, 4, weight=0.95)
+    lcu = LCU(
+        n_classes=2,
+        competition_level=1.0,
+        max_iter=20,
+        weighted_degree=True,
+        weighted_vote=True,
+        vote_affinity_power=1.0,
+    )
+    subs = lcu.fit_predict(G)
+    G_pred = lcu.classify_vertexes(subs)
+    assert G_pred.nodes[3]["label"] == 2

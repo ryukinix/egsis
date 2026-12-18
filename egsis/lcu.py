@@ -47,6 +47,9 @@ class LabeledComponentUnfolding:
         max_iter: int = 500,
         weighted_degree: bool = False,
         weighted_vote: bool = False,
+        balanced_budget: bool = False,
+        boundary_attenuation: float = 0.0,
+        vote_affinity_power: float = 0.0,
         record_history: bool = False,
         max_history_frames: int = 40,
         max_flows_per_frame: int = 240,
@@ -59,6 +62,9 @@ class LabeledComponentUnfolding:
         self.scale_particles = scale_particles
         self.weighted_degree = weighted_degree
         self.weighted_vote = weighted_vote
+        self.balanced_budget = balanced_budget
+        self.boundary_attenuation = max(0.0, float(boundary_attenuation))
+        self.vote_affinity_power = max(0.0, float(vote_affinity_power))
         self.record_history = record_history
         self.max_history_frames = max(2, int(max_history_frames))
         self.max_flows_per_frame = max(10, int(max_flows_per_frame))
@@ -74,6 +80,7 @@ class LabeledComponentUnfolding:
         self._node_to_idx: dict = {}
         self._u_idx: np.ndarray
         self._v_idx: np.ndarray
+        self._w_u: np.ndarray
         self._dom_u: np.ndarray
         hyperparams = ", ".join([
             f"{k}={v}" for k, v in {
@@ -111,6 +118,7 @@ class LabeledComponentUnfolding:
         w = np.array([float(d.get("weight", 1.0)) for _, _, d in edges], dtype=np.float64)
         self._u_idx = u
         self._v_idx = v
+        self._w_u = w
 
         n_undir = len(u)
         src_e = np.concatenate([u, v])
@@ -125,16 +133,25 @@ class LabeledComponentUnfolding:
         w_deg = np.bincount(src_e, weights=w_e, minlength=n_nodes)
         deg = w_deg if self.weighted_degree else raw_deg
         walk_e = w_e / np.where(deg > 0, deg, 1.0)[src_e]
+        if self.boundary_attenuation > 0.0:
+            edge_barrier_e = np.clip(w_e, 0.0, 1.0) ** self.boundary_attenuation
+        else:
+            edge_barrier_e = np.ones_like(w_e)
 
         n0 = np.zeros((self.n_classes, n_nodes), dtype=np.float64)
         rho = np.zeros((self.n_classes, n_nodes), dtype=np.float64)
         allowed_e = np.ones((self.n_classes, len(src_e)), dtype=np.float64)
         for c in range(self.n_classes):
             src_mask = labels == (c + 1)
-            n0[c, src_mask] = raw_deg[src_mask] * self.scale_particles
             s_sum = raw_deg[src_mask].sum()
             if s_sum > 0:
                 rho[c, src_mask] = raw_deg[src_mask] / s_sum
+            if self.balanced_budget and s_sum > 0:
+                n0[c, src_mask] = rho[c, src_mask] * (
+                    self.scale_particles * n_nodes / self.n_classes
+                )
+            else:
+                n0[c, src_mask] = raw_deg[src_mask] * self.scale_particles
             forb = (labels[dst_e] != 0) & (labels[dst_e] != (c + 1))
             allowed_e[c, forb] = 0.0
 
@@ -175,9 +192,10 @@ class LabeledComponentUnfolding:
                 default_sigma,
             )
             # Eq. 2.9: p_ij^c(X(t)) = (a_ij / deg(v_i)) * (1 - lambda * sigma_ij^c)
+            # Optional V2 boundary attenuation multiplies survival by w_ij^alpha.
             surv_u = 1.0 - self.competition_level * sigma_u
             surv_e = np.concatenate([surv_u, surv_u], axis=1)
-            P_e = walk_e[None, :] * surv_e * allowed_e
+            P_e = walk_e[None, :] * edge_barrier_e[None, :] * surv_e * allowed_e
             next_N_e = n[:, src_e] * P_e
             deficit = np.maximum(0.0, (n0 - n).sum(axis=1))
             next_n = rho * deficit[:, None]
@@ -366,8 +384,12 @@ class LabeledComponentUnfolding:
         if self.weighted_vote and hasattr(self, "_dom_u") and len(self._u_idx) > 0:
             scores = np.zeros((self.n_classes, n_nodes), dtype=np.float64)
             valid_u = self._dom_u.sum(axis=0) > 0
+            if self.vote_affinity_power > 0.0 and hasattr(self, "_w_u"):
+                aff_u = np.clip(self._w_u, 0.0, 1.0) ** self.vote_affinity_power
+            else:
+                aff_u = np.ones(len(self._u_idx), dtype=np.float64)
             for c in range(self.n_classes):
-                w_vote = np.where(valid_u, self._dom_u[c], 0.0)
+                w_vote = np.where(valid_u, self._dom_u[c] * aff_u, 0.0)
                 scores[c] += np.bincount(self._u_idx, weights=w_vote, minlength=n_nodes)
                 scores[c] += np.bincount(self._v_idx, weights=w_vote, minlength=n_nodes)
             for idx, node in enumerate(self._node_list):
