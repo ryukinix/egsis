@@ -273,3 +273,27 @@ def test_lcu_vote_affinity_power_prefers_strong_interior_edge():
     subs = lcu.fit_predict(G)
     G_pred = lcu.classify_vertexes(subs)
     assert G_pred.nodes[3]["label"] == 2
+
+
+def test_lcu_classifies_far_regions_even_when_max_iter_below_diameter():
+    """Vertices beyond max_iter hops must be classified via affinity propagation, not left 0 or defaulted to class 1."""
+    G = nx.path_graph(20)
+    for n in G.nodes:
+        G.nodes[n]["label"] = 0
+    G.nodes[0]["label"] = 1
+    G.nodes[19]["label"] = 2
+    for u, v in G.edges:
+        # Weak boundary at edge (9, 10); strong edges inside each half
+        G.edges[u, v]["weight"] = 1e-16 if (u, v) == (9, 10) else 0.95
+    lcu = LCU(
+        n_classes=2,
+        competition_level=1.0,
+        max_iter=4,  # much smaller than graph diameter (19)
+        weighted_degree=True,
+        weighted_vote=True,
+    )
+    subs = lcu.fit_predict(G)
+    G_pred = lcu.classify_vertexes(subs)
+    # Left half belongs to class 1, right half belongs to class 2 (none left unclassified or wrongly defaulted to 1)
+    assert all(G_pred.nodes[i]["label"] == 1 for i in range(10))
+    assert all(G_pred.nodes[i]["label"] == 2 for i in range(10, 20))
