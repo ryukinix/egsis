@@ -50,14 +50,14 @@ def _check_point_inside_superpixel(
     restrictions = [
         x < width,
         y < height,
-        x > 0,
-        y > 0
+        x >= 0,
+        y >= 0
     ]
 
     if not all(restrictions):
         return False
 
-    return segments[point] == superpixel_label
+    return segments[y, x] == superpixel_label
 
 
 def superpixels_max_radius(
@@ -88,16 +88,16 @@ def superpixels_max_radius(
     while len(superpixel_labels) > 1:
         for superpixel in superpixel_labels.copy():
             centroid_pos = centroids[superpixel]
-            y, x = centroid_pos
+            x, y = centroid_pos
             search_points = [
-                (x, y + radius),
-                (x + radius, y),
-                (x, y - radius),
-                (x - radius, y),
-                (x + radius, y + radius),
-                (x + radius, y - radius),
-                (x - radius, y + radius),
-                (x - radius, y - radius),
+                (y + radius, x),
+                (y, x + radius),
+                (y - radius, x),
+                (y, x - radius),
+                (y + radius, x + radius),
+                (y - radius, x + radius),
+                (y + radius, x - radius),
+                (y - radius, x - radius),
             ]
             square_inside_of_superpixel = any(
                 _check_point_inside_superpixel(
@@ -109,5 +109,6 @@ def superpixels_max_radius(
             )
             if not square_inside_of_superpixel:
                 superpixel_labels.remove(superpixel)
-        radius += 1
+        if len(superpixel_labels) > 0:
+            radius += 1
     return radius
