@@ -14,7 +14,7 @@ from egsis.model import EGSIS
 from egsis.web.schemas import SampleInfo, SegmentationParams, SuperpixelParams
 
 
-GRABCUT_DIR = Path("datasets/grabcut/data_GT")
+GRABCUT_DIR = Path("datasets/grabcut/data")
 CURATED_GRABCUT = [
     ("flower", "Flower (GrabCut)", "flower.jpg"),
     ("sheep", "Sheep (GrabCut)", "sheep.jpg"),
