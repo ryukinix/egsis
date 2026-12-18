@@ -130,3 +130,25 @@ def test_lcu_classify_vertexes_preserves_labeled_sources():
     assert G_pred.nodes[0]["label"] == 1
     assert G_pred.nodes[1]["label"] == 1
     assert G_pred.nodes[2]["label"] == 2
+
+
+def test_lcu_weighted_degree_and_weighted_vote():
+    G = nx.Graph()
+    G.add_node(0, label=1)
+    G.add_node(1, label=0)
+    G.add_node(2, label=2)
+    # Unlabeled node 1 is strongly similar to class 2 (weight=0.95) and weakly to class 1 (weight=0.05)
+    G.add_edge(0, 1, weight=0.05)
+    G.add_edge(1, 2, weight=0.95)
+    lcu = LCU(
+        n_classes=2,
+        competition_level=1,
+        max_iter=20,
+        weighted_degree=True,
+        weighted_vote=True,
+    )
+    sub_networks = lcu.fit_predict(G)
+    G_pred = lcu.classify_vertexes(sub_networks)
+    assert G_pred.nodes[0]["label"] == 1
+    assert G_pred.nodes[1]["label"] == 2
+    assert G_pred.nodes[2]["label"] == 2

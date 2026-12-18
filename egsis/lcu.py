@@ -45,6 +45,8 @@ class LabeledComponentUnfolding:
         competition_level: float = 1,
         scale_particles: float = 100,
         max_iter: int = 500,
+        weighted_degree: bool = False,
+        weighted_vote: bool = False,
     ):
         assert 0 <= competition_level <= 1, "Competition lvl should be: (0, 1]"
         assert n_classes >= 2, "Minimum classes are 2."
@@ -52,6 +54,8 @@ class LabeledComponentUnfolding:
         self.max_iter = max_iter
         self.n_classes = n_classes
         self.scale_particles = scale_particles
+        self.weighted_degree = weighted_degree
+        self.weighted_vote = weighted_vote
         self.classes = list(range(1, n_classes + 1))
         self.iterations = 0
         self.G: nx.Graph
@@ -59,12 +63,19 @@ class LabeledComponentUnfolding:
         self.n: np.ndarray
         self.N: np.ndarray
         self.delta: np.ndarray
+        self._node_list: List[int] = []
+        self._node_to_idx: dict = {}
+        self._u_idx: np.ndarray
+        self._v_idx: np.ndarray
+        self._dom_u: np.ndarray
         hyperparams = ", ".join([
             f"{k}={v}" for k, v in {
                 "n_classes": n_classes,
                 "competition_level": competition_level,
                 "scale_particles": scale_particles,
                 "max_iter": max_iter,
+                "weighted_degree": weighted_degree,
+                "weighted_vote": weighted_vote,
             }.items()
         ])
         logger.info(f"hyperparams: {hyperparams}")
@@ -72,28 +83,88 @@ class LabeledComponentUnfolding:
     def fit_predict(self, G: nx.Graph) -> List[nx.Graph]:
         """Fit complex network and predict new unlabeled data points.
 
-        Each vertex of the complex_network should contains the
-        label (if it's labeled) and it's features.
-
-        Notes
-        -----
-        About the underlying Graph data structure and metadata:
-
-        The label are stored at attribute 'label' at each node.
-        Features are stored at attribute 'features' at each node.
-        Weight of edges are stored at attribute 'weight' at each edge.
-
-        Returns
-        -------
-        List of subgraphs containing the prediction for each class.
-        They are ordered by class, which means: c=1 -> List[0]
+        Uses O(|E|) vectorized edge-list propagation for scalability while
+        preserving exact LCU collective dynamics equations.
         """
-        self.init(G)
+        self.G = G
+        self._node_list = list(G.nodes)
+        self._node_to_idx = {node: idx for idx, node in enumerate(self._node_list)}
+        n_nodes = len(self._node_list)
+        edges = list(G.edges(data=True))
+
+        if not edges:
+            self.init(G)
+            self._u_idx = np.array([], dtype=np.int64)
+            self._v_idx = np.array([], dtype=np.int64)
+            self._dom_u = np.zeros((self.n_classes, 0), dtype=np.float64)
+            return self.unfold(G)
+
+        u = np.array([self._node_to_idx[i] for i, _, _ in edges], dtype=np.int64)
+        v = np.array([self._node_to_idx[j] for _, j, _ in edges], dtype=np.int64)
+        w = np.array([float(d.get("weight", 1.0)) for _, _, d in edges], dtype=np.float64)
+        self._u_idx = u
+        self._v_idx = v
+
+        n_undir = len(u)
+        src_e = np.concatenate([u, v])
+        dst_e = np.concatenate([v, u])
+        w_e = np.concatenate([w, w])
+
+        labels = np.array(
+            [G.nodes[node].get("label", 0) for node in self._node_list],
+            dtype=np.int64,
+        )
+        raw_deg = np.bincount(src_e, minlength=n_nodes).astype(np.float64)
+        w_deg = np.bincount(src_e, weights=w_e, minlength=n_nodes)
+        deg = w_deg if self.weighted_degree else raw_deg
+        walk_e = w_e / np.where(deg > 0, deg, 1.0)[src_e]
+
+        n0 = np.zeros((self.n_classes, n_nodes), dtype=np.float64)
+        rho = np.zeros((self.n_classes, n_nodes), dtype=np.float64)
+        allowed_e = np.ones((self.n_classes, len(src_e)), dtype=np.float64)
+        for c in range(self.n_classes):
+            src_mask = labels == (c + 1)
+            n0[c, src_mask] = raw_deg[src_mask] * self.scale_particles
+            s_sum = raw_deg[src_mask].sum()
+            if s_sum > 0:
+                rho[c, src_mask] = raw_deg[src_mask] / s_sum
+            forb = (labels[dst_e] != 0) & (labels[dst_e] != (c + 1))
+            allowed_e[c, forb] = 0.0
+
+        n = n0.copy()
+        N_e = np.zeros((self.n_classes, len(src_e)), dtype=np.float64)
+        delta_e = np.zeros_like(N_e)
+        default_sigma = 1.0 - (1.0 / self.n_classes)
+
         for _ in range(self.max_iter):
-            self.step(G)
+            flow_undir = N_e[:, :n_undir] + N_e[:, n_undir:]
+            S = flow_undir.sum(axis=0)
+            S_safe = np.where(S > 0, S, 1.0)
+            sigma_u = np.where(
+                S[None, :] > 0,
+                1.0 - flow_undir / S_safe[None, :],
+                default_sigma,
+            )
+            surv_u = (1.0 - sigma_u) ** self.competition_level
+            surv_e = np.concatenate([surv_u, surv_u], axis=1)
+            P_e = walk_e[None, :] * surv_e * allowed_e
+            next_N_e = n[:, src_e] * P_e
+            deficit = np.maximum(0.0, (n0 - n).sum(axis=1))
+            next_n = rho * deficit[:, None]
+            for c in range(self.n_classes):
+                next_n[c] += np.bincount(dst_e, weights=next_N_e[c], minlength=n_nodes)
+            N_e = next_N_e
+            n = next_n
+            delta_e += N_e
             self.iterations += 1
-        logger.trace(f"delta[0] = \n{self.delta[0]}")
-        logger.trace(f"delta[1] = \n{self.delta[1]}")
+
+        self.n = n
+        self._dom_u = delta_e[:, :n_undir] + delta_e[:, n_undir:]
+        # Populate dense delta only for small graphs or direct inspection compatibility
+        self.delta = np.zeros((self.n_classes, n_nodes, n_nodes), dtype=np.float64)
+        for c in range(self.n_classes):
+            self.delta[c, src_e, dst_e] = delta_e[c]
+
         return self.unfold(G)
 
     def init(self, G: nx.Graph):
@@ -131,8 +202,11 @@ class LabeledComponentUnfolding:
 
     def subnetwork_of_class(self, G: nx.Graph, c: int) -> nx.Graph:
         edges_subnetwork = []
+        node_to_idx = self._node_to_idx
         for (i, j) in G.edges:
-            d = self.delta[:, i, j] + self.delta[:, j, i]
+            ii = node_to_idx[i] if node_to_idx else i
+            jj = node_to_idx[j] if node_to_idx else j
+            d = self.delta[:, ii, jj] + self.delta[:, jj, ii]
             if sum(d) == 0:  # unlabeled
                 continue
             if np.argmax(d, axis=0) == c:
@@ -252,16 +326,31 @@ class LabeledComponentUnfolding:
     def classify_vertexes(self, sub_networks: List[nx.Graph]) -> nx.Graph:
         """Classify the unlabeled vertexes based on the edge domination"""
         G_pred = self.G.copy()
-        neighbors_classes = np.zeros(shape=(self.n_classes, self.nodes))
+        n_nodes = self.nodes
+        if self.weighted_vote and hasattr(self, "_dom_u") and len(self._u_idx) > 0:
+            scores = np.zeros((self.n_classes, n_nodes), dtype=np.float64)
+            valid_u = self._dom_u.sum(axis=0) > 0
+            for c in range(self.n_classes):
+                w_vote = np.where(valid_u, self._dom_u[c], 0.0)
+                scores[c] += np.bincount(self._u_idx, weights=w_vote, minlength=n_nodes)
+                scores[c] += np.bincount(self._v_idx, weights=w_vote, minlength=n_nodes)
+            for idx, node in enumerate(self._node_list):
+                if G_pred.nodes[node].get("label", 0) != 0:
+                    continue
+                G_pred.nodes[node]["label"] = int(np.argmax(scores[:, idx])) + 1
+            return G_pred
+
+        neighbors_classes = np.zeros(shape=(self.n_classes, n_nodes))
+        node_to_idx = self._node_to_idx or {n: n for n in G_pred.nodes}
         for c in range(self.n_classes):
             subnet = sub_networks[c]
             for j in subnet.nodes:
-                neighbors_classes[c, j] = len(list(subnet.neighbors(j)))
+                neighbors_classes[c, node_to_idx[j]] = len(list(subnet.neighbors(j)))
         for node in G_pred.nodes:
             if G_pred.nodes[node].get("label", 0) != 0:
                 continue
-            label = np.argmax(neighbors_classes[:, node], axis=0)
-            G_pred.nodes[node]["label"] = label + 1
+            label = np.argmax(neighbors_classes[:, node_to_idx[node]], axis=0)
+            G_pred.nodes[node]["label"] = int(label) + 1
 
         return G_pred
 
