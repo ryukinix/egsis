@@ -69,16 +69,11 @@ def test_egsis_fit_predict(egsis_model, X, y):
 
 
 def test_egsis_v2_cielab_adaptive_rbf_weighted_lcu(X, y):
-    m = model.EGSIS(
-        superpixel_segments=100,
-        superpixel_sigma=0.8,
-        superpixel_compactness=20,
-        feature_extraction="cielab_grad",
-        feature_similarity="adaptive_rbf",
-        lcu_max_iter=50,
-        lcu_weighted_degree=True,
-        lcu_weighted_vote=True,
-    )
+    m = model.EGSIS(superpixel_segments=100, lcu_max_iter=50)
+    assert m.feature_extraction == "cielab_grad"
+    assert m.feature_similarity_name == "adaptive_rbf"
+    assert m.lcu_weighted_degree is True
+    assert m.lcu_weighted_vote is True
     mask = m.fit_predict_segmentation_mask(X, y)
     assert mask.shape == y.shape
     assert set(mask.ravel().tolist()) == {1, 2}
