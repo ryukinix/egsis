@@ -137,3 +137,15 @@ def test_crop_image_should_not_be_empty(cat):
     """Regression test: bug with empty crop image"""
     segment = features.crop_image(cat, max_radius=40, centroid=[18, 25])
     assert len(segment) != 0
+
+
+def test_cielab_grad_distinguishes_solid_colors():
+    img = numpy.zeros((10, 10, 3), dtype=numpy.uint8)
+    img[:, :5, 0] = 255  # left half solid red
+    img[:, 5:, 2] = 255  # right half solid blue
+    segs = numpy.zeros((10, 10), dtype=numpy.int32)
+    segs[:, 5:] = 1
+    feats = features.extract_superpixel_features_cielab_grad(img, segs, [0, 1])
+    assert feats[0].shape == (8,)
+    assert feats[1].shape == (8,)
+    assert features.euclidian_distance(feats[0], feats[1]) > 1.0
