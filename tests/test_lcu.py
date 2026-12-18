@@ -51,3 +51,24 @@ def test_lcu_classify_vertexes(graph):
     sub_networks = lcu.fit_predict(graph)
     g = lcu.classify_vertexes(sub_networks)
     assert all(g.nodes[v]["label"] > 0 for v in g.nodes)
+
+
+def test_lcu_bidirectional_transition_matrix():
+    G = nx.Graph()
+    G.add_node(0, label=1)
+    G.add_node(1, label=0)
+    G.add_node(2, label=2)
+    G.add_edge(0, 1, weight=0.8)
+    G.add_edge(1, 2, weight=0.8)
+    lcu = LCU(n_classes=2, competition_level=1, max_iter=1)
+    lcu.init(G)
+    P = lcu.probability(G)
+    # Class 1 (index 0) can walk 0 -> 1 and 1 -> 0
+    assert P[0, 0, 1] > 0
+    assert P[0, 1, 0] > 0
+    # Class 2 (index 1) can walk 2 -> 1 and 1 -> 2
+    assert P[1, 2, 1] > 0
+    assert P[1, 1, 2] > 0
+    # Particles of class 1 cannot enter source of class 2
+    assert P[0, 1, 2] == 0
+    assert P[1, 1, 0] == 0

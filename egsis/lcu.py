@@ -112,9 +112,7 @@ class LabeledComponentUnfolding:
         for c in range(self.n_classes):
             self.P = self.probability(G)
             g_c = self.g(G, c)
-            # NOTE: originally that product was nc x Pc, but I inverted due
-            # matrix rules
-            nc_product_pc = self.P[c] @ self.n[c]
+            nc_product_pc = self.n[c] @ self.P[c]
             self.N[c] = np.diag(self.n[c]) @ self.P[c]
             self.n[c] = nc_product_pc + g_c
             self.delta[c] = self.delta[c] + self.N[c]
@@ -175,6 +173,7 @@ class LabeledComponentUnfolding:
         for c in range(C):
             for i, j in G.edges:
                 P[c, i, j] = self.p(G, i, j, c)
+                P[c, j, i] = self.p(G, j, i, c)
 
         return P
 
