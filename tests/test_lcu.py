@@ -152,3 +152,52 @@ def test_lcu_weighted_degree_and_weighted_vote():
     assert G_pred.nodes[0]["label"] == 1
     assert G_pred.nodes[1]["label"] == 2
     assert G_pred.nodes[2]["label"] == 2
+
+
+def test_lcu_survival_matches_eq_2_9_linear_competition():
+    """Verify Eq. 2.9: survival = 1 - lambda * sigma (not (1 - sigma) ** lambda)."""
+    G = nx.Graph()
+    G.add_node(0, label=1)
+    G.add_node(1, label=0)
+    G.add_node(2, label=2)
+    G.add_edge(0, 1, weight=1.0)
+    G.add_edge(1, 2, weight=1.0)
+    lcu = LCU(
+        n_classes=2,
+        competition_level=0.5,
+        scale_particles=100,
+        max_iter=1,
+        weighted_degree=False,
+    )
+    lcu.fit_predict(G)
+    # At t=0: S=0 -> sigma = 1 - 1/2 = 0.5
+    # Eq. 2.9: survival = 1 - 0.5 * 0.5 = 0.75 (NOT (1 - 0.5)**0.5 = 0.7071)
+    # Node 0 has deg=1, n0 = 100, weight=1.0 -> delta[0, 0, 1] = 100 * 1.0 * 0.75 = 75.0
+    assert abs(lcu.delta[0, 0, 1] - 75.0) < 1e-9
+    assert abs(lcu.delta[1, 2, 1] - 75.0) < 1e-9
+
+
+def test_lcu_history_covers_entire_connected_graph():
+    """Particle walk history must propagate across all connected nodes, not die in islands."""
+    G = nx.path_graph(12)
+    for n in G.nodes:
+        G.nodes[n]["label"] = 0
+    G.nodes[0]["label"] = 1
+    G.nodes[11]["label"] = 2
+    for u, v in G.edges:
+        G.edges[u, v]["weight"] = 0.8
+    lcu = LCU(
+        n_classes=2,
+        competition_level=1.0,
+        max_iter=20,
+        weighted_degree=True,
+        record_history=True,
+        max_history_frames=10,
+    )
+    lcu.fit_predict(G)
+    assert len(lcu.history) >= 2
+    # At t=0 only the 2 labeled sources are active
+    assert sum(1 for c in lcu.history[0]["node_class"] if c > 0) == 2
+    # At final iteration, all 12 nodes must be dominated (no isolated unreached islands)
+    assert all(c > 0 for c in lcu.history[-1]["node_class"])
+    assert all(e >= 110 for e in lcu.history[-1]["node_energy"])

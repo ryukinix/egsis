@@ -1,4 +1,4 @@
-from typing import List
+from typing import Any, Dict, List
 from functools import lru_cache
 
 import networkx as nx
@@ -47,6 +47,9 @@ class LabeledComponentUnfolding:
         max_iter: int = 500,
         weighted_degree: bool = False,
         weighted_vote: bool = False,
+        record_history: bool = False,
+        max_history_frames: int = 40,
+        max_flows_per_frame: int = 240,
     ):
         assert 0 <= competition_level <= 1, "Competition lvl should be: (0, 1]"
         assert n_classes >= 2, "Minimum classes are 2."
@@ -56,6 +59,10 @@ class LabeledComponentUnfolding:
         self.scale_particles = scale_particles
         self.weighted_degree = weighted_degree
         self.weighted_vote = weighted_vote
+        self.record_history = record_history
+        self.max_history_frames = max(2, int(max_history_frames))
+        self.max_flows_per_frame = max(10, int(max_flows_per_frame))
+        self.history: List[Dict[str, Any]] = []
         self.classes = list(range(1, n_classes + 1))
         self.iterations = 0
         self.G: nx.Graph
@@ -135,8 +142,30 @@ class LabeledComponentUnfolding:
         N_e = np.zeros((self.n_classes, len(src_e)), dtype=np.float64)
         delta_e = np.zeros_like(N_e)
         default_sigma = 1.0 - (1.0 / self.n_classes)
+        self.history = []
 
-        for _ in range(self.max_iter):
+        capture_iters: set = set()
+        if self.record_history:
+            early = list(range(1, min(6, self.max_iter) + 1))
+            if self.max_iter <= self.max_history_frames:
+                capture_iters = set(range(1, self.max_iter + 1))
+            else:
+                remaining_budget = max(2, self.max_history_frames - 1 - len(early))
+                lin = np.linspace(
+                    min(self.max_iter, 6),
+                    self.max_iter,
+                    remaining_budget,
+                    dtype=int,
+                ).tolist()
+                capture_iters = set(early) | set(lin) | {self.max_iter}
+
+            self.history.append(
+                self._snapshot_frame(
+                    0, n, N_e, delta_e, labels, u, v, n_undir, src_e, dst_e
+                )
+            )
+
+        for step_idx in range(1, self.max_iter + 1):
             flow_undir = N_e[:, :n_undir] + N_e[:, n_undir:]
             S = flow_undir.sum(axis=0)
             S_safe = np.where(S > 0, S, 1.0)
@@ -145,7 +174,8 @@ class LabeledComponentUnfolding:
                 1.0 - flow_undir / S_safe[None, :],
                 default_sigma,
             )
-            surv_u = (1.0 - sigma_u) ** self.competition_level
+            # Eq. 2.9: p_ij^c(X(t)) = (a_ij / deg(v_i)) * (1 - lambda * sigma_ij^c)
+            surv_u = 1.0 - self.competition_level * sigma_u
             surv_e = np.concatenate([surv_u, surv_u], axis=1)
             P_e = walk_e[None, :] * surv_e * allowed_e
             next_N_e = n[:, src_e] * P_e
@@ -157,6 +187,12 @@ class LabeledComponentUnfolding:
             n = next_n
             delta_e += N_e
             self.iterations += 1
+            if self.record_history and step_idx in capture_iters:
+                self.history.append(
+                    self._snapshot_frame(
+                        step_idx, n, N_e, delta_e, labels, u, v, n_undir, src_e, dst_e
+                    )
+                )
 
         self.n = n
         self._dom_u = delta_e[:, :n_undir] + delta_e[:, n_undir:]
@@ -353,6 +389,111 @@ class LabeledComponentUnfolding:
             G_pred.nodes[node]["label"] = int(label) + 1
 
         return G_pred
+
+    def _snapshot_frame(
+        self,
+        iteration: int,
+        n: np.ndarray,
+        N_e: np.ndarray,
+        delta_e: np.ndarray,
+        labels: np.ndarray,
+        u: np.ndarray,
+        v: np.ndarray,
+        n_undir: int,
+        src_e: np.ndarray,
+        dst_e: np.ndarray,
+    ) -> Dict[str, Any]:
+        """Capture LCU domination state (Eq. 2.12-2.14) and full-graph particle flows."""
+        n_nodes = n.shape[1]
+        if iteration == 0:
+            dom_cls = labels.copy()
+            energy_u8 = np.where(labels > 0, 255, 0).astype(np.int64)
+            return {
+                "iteration": 0,
+                "node_class": dom_cls.astype(int).tolist(),
+                "node_energy": energy_u8.tolist(),
+                "flows": [],
+            }
+
+        # Accumulated undirected edge domination: delta_ij^c(t) + delta_ji^c(t) (Eq. 2.12)
+        dom_u = delta_e[:, :n_undir] + delta_e[:, n_undir:]
+        edge_total = dom_u.sum(axis=0)
+        active_edges = edge_total > 0.0
+
+        # Aggregate edge domination to incident vertices (Eq. 2.14 / weighted vote)
+        node_votes = np.zeros((self.n_classes, n_nodes), dtype=np.float64)
+        if np.any(active_edges):
+            if self.weighted_vote:
+                for c in range(self.n_classes):
+                    w_c = dom_u[c, active_edges]
+                    node_votes[c] += np.bincount(u[active_edges], weights=w_c, minlength=n_nodes)
+                    node_votes[c] += np.bincount(v[active_edges], weights=w_c, minlength=n_nodes)
+            else:
+                winners = np.argmax(dom_u[:, active_edges], axis=0)
+                for c in range(self.n_classes):
+                    mask_c = winners == c
+                    if np.any(mask_c):
+                        node_votes[c] += np.bincount(u[active_edges][mask_c], minlength=n_nodes)
+                        node_votes[c] += np.bincount(v[active_edges][mask_c], minlength=n_nodes)
+
+        vote_totals = node_votes.sum(axis=0)
+        dom_cls = np.where(vote_totals > 0.0, np.argmax(node_votes, axis=0) + 1, 0)
+        # Preserve labeled sources
+        dom_cls = np.where(labels > 0, labels, dom_cls)
+
+        # Energy reflects domination confidence (0 if unreached, 110..255 if dominated)
+        max_vote = node_votes.max(axis=0)
+        confidence = np.where(vote_totals > 0.0, max_vote / np.where(vote_totals > 0.0, vote_totals, 1.0), 0.0)
+        energy_u8 = np.where(
+            vote_totals > 0.0,
+            np.round(110.0 + confidence * 145.0),
+            0,
+        ).astype(np.int64)
+        energy_u8[labels > 0] = 255
+
+        # Select active directed flows across the WHOLE graph:
+        # combine advancing wavefront edges (high N_e / delta_e) + strongest sustained flows
+        flows: List[List[int]] = []
+        if N_e.size > 0:
+            flat_n = N_e.ravel()
+            flat_d = delta_e.ravel()
+            n_dir = N_e.shape[1]
+            nz_idx = np.flatnonzero(flat_n > 0.0)
+            if nz_idx.size > 0:
+                if nz_idx.size <= self.max_flows_per_frame:
+                    chosen_idx = nz_idx
+                else:
+                    front_budget = self.max_flows_per_frame // 2
+                    strong_budget = self.max_flows_per_frame - front_budget
+                    # Relative wavefront activity (1.0 on newly reached edges, decays behind front)
+                    front_score = flat_n[nz_idx] / np.where(flat_d[nz_idx] > 0.0, flat_d[nz_idx], 1.0)
+                    front_part = np.argpartition(front_score, -front_budget)[-front_budget:]
+                    strong_part = np.argpartition(flat_n[nz_idx], -strong_budget)[-strong_budget:]
+                    chosen_idx = np.unique(np.concatenate([nz_idx[front_part], nz_idx[strong_part]]))
+
+                chosen_n = flat_n[chosen_idx]
+                chosen_d = flat_d[chosen_idx]
+                rel_activity = chosen_n / np.where(chosen_d > 0.0, chosen_d, 1.0)
+                max_val = float(chosen_n.max()) if chosen_n.size else 1.0
+                log_max = float(np.log1p(max_val)) if max_val > 0.0 else 1.0
+                for flat_i, val, rel in zip(
+                    chosen_idx.tolist(), chosen_n.tolist(), rel_activity.tolist()
+                ):
+                    cls_id = (flat_i // n_dir) + 1
+                    e_idx = flat_i % n_dir
+                    mag_norm = (np.log1p(val) / log_max) if log_max > 0.0 else 0.0
+                    score = 0.55 * float(rel) + 0.45 * float(mag_norm)
+                    strength = max(40, min(255, int(round(score * 255.0))))
+                    flows.append(
+                        [int(src_e[e_idx]), int(dst_e[e_idx]), int(cls_id), strength]
+                    )
+
+        return {
+            "iteration": int(iteration),
+            "node_class": dom_cls.astype(int).tolist(),
+            "node_energy": energy_u8.tolist(),
+            "flows": flows,
+        }
 
 
 # alias

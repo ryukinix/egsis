@@ -139,3 +139,41 @@ def test_segment_and_export_transparent_png(client):
     # Pixels in class 2 have alpha == 255; pixels in class 1 have alpha == 0
     assert np.all(rgba[mask_arr == 2, 3] == 255)
     assert np.all(rgba[mask_arr == 1, 3] == 0)
+
+
+def test_segment_with_particle_walk_history(client):
+    img_bytes = _make_synthetic_image_bytes()
+    lbl_bytes = _make_label_bytes(single_class=False)
+    params = {
+        "superpixel_segments": 30,
+        "superpixel_compactness": 15,
+        "superpixel_sigma": 0.5,
+        "lcu_max_iter": 20,
+        "record_history": True,
+        "max_history_frames": 15,
+    }
+    res = client.post(
+        "/api/segment",
+        files={
+            "image": ("test.png", img_bytes, "image/png"),
+            "labels": ("labels.png", lbl_bytes, "image/png"),
+        },
+        data={"params": json.dumps(params)},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    pw = body["particle_walk"]
+    assert pw is not None
+    assert pw["max_iter"] == 20
+    assert len(pw["centroids"]) == body["n_superpixels"]
+    assert len(pw["edges"]) > 0
+    assert len(pw["frames"]) >= 2
+    assert pw["frames"][0]["iteration"] == 0
+    assert pw["frames"][-1]["iteration"] == 20
+    assert len(pw["frames"][0]["node_class"]) == body["n_superpixels"]
+    assert len(pw["frames"][0]["node_energy"]) == body["n_superpixels"]
+    # Later frames must contain directed particle flows across superpixels
+    assert any(len(f["flows"]) > 0 for f in pw["frames"][1:])
+    seg_img = Image.open(io.BytesIO(base64.b64decode(pw["segments_png_b64"])))
+    assert seg_img.mode == "RGB"
+    assert seg_img.size == (64, 64)

@@ -31,12 +31,21 @@
     isDrawing: false,
     lastPt: null,
     lassoPoints: [],
+    particleWalk: null, // { centroids, edges, max_iter, frames }
+    segmentsIndexBuffer: null, // Uint16Array(width * height)
+    animActive: false,
+    animPlaying: false,
+    animFrameFloat: 0,
+    animLastFrameIdx: -1,
+    animRafId: null,
+    animLastTs: 0,
   };
 
   // DOM Elements
   const imgCanvas = document.getElementById("imgCanvas");
   const segCanvas = document.getElementById("segCanvas");
   const spCanvas = document.getElementById("spCanvas");
+  const particleCanvas = document.getElementById("particleCanvas");
   const annotCanvas = document.getElementById("annotCanvas");
   const previewCanvas = document.getElementById("previewCanvas");
   const canvasStack = document.getElementById("canvasStack");
@@ -45,8 +54,20 @@
   const imgCtx = imgCanvas.getContext("2d");
   const segCtx = segCanvas.getContext("2d");
   const spCtx = spCanvas.getContext("2d");
+  const particleCtx = particleCanvas.getContext("2d");
   const annotCtx = annotCanvas.getContext("2d");
   const previewCtx = previewCanvas.getContext("2d");
+
+  const animBar = document.getElementById("animBar");
+  const animPlayBtn = document.getElementById("animPlayBtn");
+  const animRestartBtn = document.getElementById("animRestartBtn");
+  const animScrubber = document.getElementById("animScrubber");
+  const animIterVal = document.getElementById("animIterVal");
+  const animMaxIterVal = document.getElementById("animMaxIterVal");
+  const animSpeedEl = document.getElementById("animSpeed");
+  const animLoopEl = document.getElementById("animLoop");
+  const animShowGraphEl = document.getElementById("animShowGraph");
+  const animStopBtn = document.getElementById("animStopBtn");
 
   const statusPill = document.getElementById("statusPill");
   const loadingOverlay = document.getElementById("loadingOverlay");
@@ -85,29 +106,41 @@
     }
   }
 
+  function fitCanvasDisplay() {
+    if (!state.width || !state.height) return;
+    const stageRect = dropZone.getBoundingClientRect();
+    const availW = Math.max(240, stageRect.width - 28);
+    const availH = Math.max(240, stageRect.height - 28);
+    const scale = Math.min(availW / state.width, availH / state.height, 1.35);
+    canvasStack.style.width = `${Math.round(state.width * scale)}px`;
+    canvasStack.style.height = `${Math.round(state.height * scale)}px`;
+  }
+
   function resizeCanvases(w, h) {
+    stopParticleAnimation(false);
     state.width = w;
     state.height = h;
-    for (const c of [imgCanvas, segCanvas, spCanvas, annotCanvas, previewCanvas]) {
+    for (const c of [imgCanvas, segCanvas, spCanvas, particleCanvas, annotCanvas, previewCanvas]) {
       c.width = w;
       c.height = h;
     }
-    const maxDisplayW = Math.min(w, 820);
-    const scale = maxDisplayW / w;
-    canvasStack.style.width = `${Math.round(w * scale)}px`;
-    canvasStack.style.height = `${Math.round(h * scale)}px`;
+    fitCanvasDisplay();
 
     state.labelBuffer = new Uint8Array(w * h);
     state.undoStack = [];
     state.maskBuffer = null;
     state.maskBlob = null;
+    state.particleWalk = null;
+    state.segmentsIndexBuffer = null;
     state.detectedClasses = [];
     state.selectedExportClasses = new Set();
 
     segCtx.clearRect(0, 0, w, h);
     spCtx.clearRect(0, 0, w, h);
+    particleCtx.clearRect(0, 0, w, h);
     annotCtx.clearRect(0, 0, w, h);
     previewCtx.clearRect(0, 0, w, h);
+    animBar.classList.add("hidden");
     renderExportControls();
   }
 
@@ -344,7 +377,255 @@
     }
     spCanvas.style.display = document.getElementById("toggleSp").checked ? "block" : "none";
     spCanvas.style.opacity = String(Number(document.getElementById("spOpacity").value) / 100);
+    particleCanvas.style.display = document.getElementById("toggleParticles").checked ? "block" : "none";
     annotCanvas.style.display = document.getElementById("toggleAnnot").checked ? "block" : "none";
+    annotCanvas.style.opacity = state.animActive ? "0.35" : "1";
+  }
+
+  async function decodeSegmentsIndexPngB64(b64) {
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = reject;
+      img.src = `data:image/png;base64,${b64}`;
+    });
+    const off = document.createElement("canvas");
+    off.width = state.width;
+    off.height = state.height;
+    const ctx = off.getContext("2d");
+    ctx.drawImage(img, 0, 0, state.width, state.height);
+    const data = ctx.getImageData(0, 0, state.width, state.height).data;
+    const out = new Uint16Array(state.width * state.height);
+    for (let i = 0, p = 0; i < out.length; i++, p += 4) {
+      out[i] = data[p] | (data[p + 1] << 8);
+    }
+    return out;
+  }
+
+  function renderSuperpixelWaveForFrame(frame) {
+    const w = state.width;
+    const h = state.height;
+    if (!state.segmentsIndexBuffer || !frame) return;
+    const imgData = segCtx.createImageData(w, h);
+    const d = imgData.data;
+    const segIdx = state.segmentsIndexBuffer;
+    const nodeClass = frame.node_class;
+    const nodeEnergy = frame.node_energy;
+
+    // Precompute RGB lookup per class id for fast inner loop
+    const rgbCache = new Map();
+    for (const cls of state.classes) {
+      rgbCache.set(cls.id, cls.rgb);
+    }
+
+    for (let i = 0, p = 0; i < segIdx.length; i++, p += 4) {
+      const nid = segIdx[i];
+      const clsId = nodeClass[nid] || 0;
+      const energy = nodeEnergy[nid] || 0;
+      if (clsId > 0 && energy > 0) {
+        let rgb = rgbCache.get(clsId);
+        if (!rgb) {
+          rgb = getClassMeta(clsId).rgb;
+          rgbCache.set(clsId, rgb);
+        }
+        d[p] = rgb[0];
+        d[p + 1] = rgb[1];
+        d[p + 2] = rgb[2];
+        d[p + 3] = Math.min(255, Math.max(45, energy));
+      }
+    }
+    segCtx.putImageData(imgData, 0, 0);
+  }
+
+  function renderParticlesOnCanvas(frame, frac) {
+    const w = state.width;
+    const h = state.height;
+    particleCtx.clearRect(0, 0, w, h);
+    if (!state.particleWalk || !frame) return;
+
+    const { centroids, edges } = state.particleWalk;
+
+    // Optional faint superpixel adjacency graph
+    if (animShowGraphEl.checked && edges && edges.length > 0) {
+      particleCtx.save();
+      particleCtx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+      particleCtx.lineWidth = 0.75;
+      particleCtx.beginPath();
+      for (let i = 0; i < edges.length; i++) {
+        const a = centroids[edges[i][0]];
+        const b = centroids[edges[i][1]];
+        if (!a || !b) continue;
+        particleCtx.moveTo(a[0], a[1]);
+        particleCtx.lineTo(b[0], b[1]);
+      }
+      particleCtx.stroke();
+      particleCtx.restore();
+    }
+
+    // Draw moving glowing particles along active LCU edge flows
+    const flows = frame.flows || [];
+    particleCtx.save();
+    for (let i = 0; i < flows.length; i++) {
+      const [src, dst, clsId, strength] = flows[i];
+      const p0 = centroids[src];
+      const p1 = centroids[dst];
+      if (!p0 || !p1) continue;
+
+      const meta = getClassMeta(clsId);
+      const [r, g, b] = meta.rgb;
+      const norm = strength / 255;
+      const beads = strength > 180 ? 2 : 1;
+
+      // Subtle directional flow line
+      particleCtx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.18 + norm * 0.35).toFixed(2)})`;
+      particleCtx.lineWidth = 1 + norm * 1.4;
+      particleCtx.beginPath();
+      particleCtx.moveTo(p0[0], p0[1]);
+      particleCtx.lineTo(p1[0], p1[1]);
+      particleCtx.stroke();
+
+      for (let k = 0; k < beads; k++) {
+        const t = (frac + k / beads + (i * 0.17) % 1) % 1;
+        const px = p0[0] + (p1[0] - p0[0]) * t;
+        const py = p0[1] + (p1[1] - p0[1]) * t;
+        const tailT = Math.max(0, t - 0.22);
+        const tx = p0[0] + (p1[0] - p0[0]) * tailT;
+        const ty = p0[1] + (p1[1] - p0[1]) * tailT;
+
+        // Luminous comet tail
+        particleCtx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.45 + norm * 0.45).toFixed(2)})`;
+        particleCtx.lineWidth = 1.6 + norm * 1.8;
+        particleCtx.beginPath();
+        particleCtx.moveTo(tx, ty);
+        particleCtx.lineTo(px, py);
+        particleCtx.stroke();
+
+        // Colored outer halo with dark ring for crisp contrast over any image
+        const radius = 2.8 + norm * 2.8;
+        particleCtx.fillStyle = "rgba(10, 12, 18, 0.7)";
+        particleCtx.beginPath();
+        particleCtx.arc(px, py, radius + 1.1, 0, Math.PI * 2);
+        particleCtx.fill();
+
+        particleCtx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.96)`;
+        particleCtx.beginPath();
+        particleCtx.arc(px, py, radius, 0, Math.PI * 2);
+        particleCtx.fill();
+
+        // Bright white core
+        particleCtx.fillStyle = "rgba(255, 255, 255, 0.95)";
+        particleCtx.beginPath();
+        particleCtx.arc(px, py, radius * 0.45, 0, Math.PI * 2);
+        particleCtx.fill();
+      }
+    }
+
+    // Highlight active superpixel centroids on frame 0 (initial seed particles)
+    if (flows.length === 0) {
+      const nodeClass = frame.node_class;
+      const nodeEnergy = frame.node_energy;
+      for (let i = 0; i < nodeClass.length; i++) {
+        const clsId = nodeClass[i];
+        if (clsId > 0 && nodeEnergy[i] > 0 && centroids[i]) {
+          const [r, g, b] = getClassMeta(clsId).rgb;
+          const [cx, cy] = centroids[i];
+          particleCtx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.95)`;
+          particleCtx.beginPath();
+          particleCtx.arc(cx, cy, 3.6, 0, Math.PI * 2);
+          particleCtx.fill();
+          particleCtx.fillStyle = "#ffffff";
+          particleCtx.beginPath();
+          particleCtx.arc(cx, cy, 1.5, 0, Math.PI * 2);
+          particleCtx.fill();
+        }
+      }
+    }
+    particleCtx.restore();
+  }
+
+  function renderAnimationAt(frameFloat, forceWaveRedraw = false) {
+    if (!state.particleWalk || !state.particleWalk.frames.length) return;
+    const frames = state.particleWalk.frames;
+    const clamped = Math.max(0, Math.min(frames.length - 1, frameFloat));
+    const idx = Math.min(frames.length - 1, Math.floor(clamped));
+    const frac = clamped - idx;
+    const frame = frames[idx];
+
+    if (forceWaveRedraw || idx !== state.animLastFrameIdx) {
+      renderSuperpixelWaveForFrame(frame);
+      state.animLastFrameIdx = idx;
+      animScrubber.value = String(idx);
+      animIterVal.textContent = String(frame.iteration);
+    }
+    renderParticlesOnCanvas(frame, frac);
+  }
+
+  function animTick(ts) {
+    if (!state.animPlaying || !state.particleWalk) return;
+    if (!state.animLastTs) state.animLastTs = ts;
+    const dtSec = Math.min(0.1, (ts - state.animLastTs) / 1000);
+    state.animLastTs = ts;
+
+    const speed = Number(animSpeedEl.value) || 1;
+    const fps = 4.2 * speed;
+    const maxIdx = state.particleWalk.frames.length - 1;
+    state.animFrameFloat += dtSec * fps;
+
+    if (state.animFrameFloat >= maxIdx) {
+      if (animLoopEl.checked) {
+        state.animFrameFloat = 0;
+      } else {
+        state.animFrameFloat = maxIdx;
+        renderAnimationAt(state.animFrameFloat, true);
+        pauseParticleAnimation();
+        return;
+      }
+    }
+
+    renderAnimationAt(state.animFrameFloat);
+    state.animRafId = requestAnimationFrame(animTick);
+  }
+
+  function playParticleAnimation() {
+    if (!state.particleWalk || !state.particleWalk.frames.length) return;
+    if (document.getElementById("toggleCutoutPreview").checked) {
+      document.getElementById("toggleCutoutPreview").checked = false;
+    }
+    state.animActive = true;
+    state.animPlaying = true;
+    state.animLastTs = 0;
+    const maxIdx = state.particleWalk.frames.length - 1;
+    if (state.animFrameFloat >= maxIdx) {
+      state.animFrameFloat = 0;
+    }
+    animPlayBtn.textContent = "⏸ Pausar";
+    document.getElementById("toggleSeg").checked = true;
+    document.getElementById("toggleSp").checked = true;
+    document.getElementById("toggleParticles").checked = true;
+    updateLayerVisibility();
+    renderAnimationAt(state.animFrameFloat, true);
+    if (state.animRafId) cancelAnimationFrame(state.animRafId);
+    state.animRafId = requestAnimationFrame(animTick);
+  }
+
+  function pauseParticleAnimation() {
+    state.animPlaying = false;
+    animPlayBtn.textContent = "▶ Reproduzir";
+    if (state.animRafId) {
+      cancelAnimationFrame(state.animRafId);
+      state.animRafId = null;
+    }
+  }
+
+  function stopParticleAnimation(restoreFinalMask = true) {
+    pauseParticleAnimation();
+    state.animActive = false;
+    state.animLastFrameIdx = -1;
+    particleCtx.clearRect(0, 0, state.width, state.height);
+    updateLayerVisibility();
+    if (restoreFinalMask && state.maskBuffer) {
+      redrawSegmentation();
+    }
   }
 
   async function drawBase64ToCanvas(b64, ctx) {
@@ -470,13 +751,17 @@
 
   async function handleSegment() {
     if (!state.imageBlob || !state.labelBuffer) return;
-    setLoading(true, "Executando EGSIS...");
+    stopParticleAnimation(false);
+    setLoading(true, "Executando EGSIS & passeio das partículas...");
     try {
       const labelsBlob = await encodeLabelBufferToPngBlob();
+      const params = collectParams();
+      params.record_history = true;
+      params.max_history_frames = 36;
       const form = new FormData();
       form.append("image", state.imageBlob, "image.png");
       form.append("labels", labelsBlob, "labels.png");
-      form.append("params", JSON.stringify(collectParams()));
+      form.append("params", JSON.stringify(params));
 
       const res = await fetch("/api/segment", { method: "POST", body: form });
       const data = await res.json();
@@ -486,14 +771,34 @@
       state.maskBuffer = decoded.buffer;
       state.maskBlob = decoded.blob;
       state.detectedClasses = data.classes;
-      // Default export selection: all classes except class 1 (background), or class 2
       const nonBg = data.classes.filter((c) => c !== 1);
       state.selectedExportClasses = new Set(nonBg.length > 0 ? nonBg : data.classes);
 
       await drawBase64ToCanvas(data.superpixels_png_b64, spCtx);
-      redrawSegmentation();
       renderExportControls();
-      setStatus(`Segmentado: ${data.n_superpixels} superpixels em ${data.elapsed_ms} ms`, "ok");
+
+      if (data.particle_walk && data.particle_walk.frames.length > 0) {
+        state.particleWalk = data.particle_walk;
+        state.segmentsIndexBuffer = await decodeSegmentsIndexPngB64(
+          data.particle_walk.segments_png_b64
+        );
+        state.animFrameFloat = 0;
+        state.animLastFrameIdx = -1;
+        animScrubber.max = String(data.particle_walk.frames.length - 1);
+        animScrubber.value = "0";
+        animIterVal.textContent = "0";
+        animMaxIterVal.textContent = String(data.particle_walk.max_iter);
+        animBar.classList.remove("hidden");
+        fitCanvasDisplay();
+        playParticleAnimation();
+        setStatus(
+          `${data.n_superpixels} superpixels · ${data.particle_walk.frames.length} quadros (${data.elapsed_ms} ms)`,
+          "ok"
+        );
+      } else {
+        redrawSegmentation();
+        setStatus(`Segmentado: ${data.n_superpixels} superpixels (${data.elapsed_ms} ms)`, "ok");
+      }
     } catch (err) {
       setStatus(err.message, "error");
     } finally {
@@ -617,10 +922,39 @@
   });
 
   // Layer toggles
-  for (const id of ["toggleSeg", "segOpacity", "toggleSp", "spOpacity", "toggleAnnot"]) {
+  for (const id of ["toggleSeg", "segOpacity", "toggleSp", "spOpacity", "toggleParticles", "toggleAnnot"]) {
     document.getElementById(id).addEventListener("input", updateLayerVisibility);
   }
-  document.getElementById("toggleCutoutPreview").addEventListener("change", redrawSegmentation);
+  document.getElementById("toggleCutoutPreview").addEventListener("change", () => {
+    if (document.getElementById("toggleCutoutPreview").checked && state.animActive) {
+      stopParticleAnimation(true);
+    } else {
+      redrawSegmentation();
+    }
+  });
+
+  // Particle animation controls
+  animPlayBtn.addEventListener("click", () => {
+    if (state.animPlaying) pauseParticleAnimation();
+    else playParticleAnimation();
+  });
+  animRestartBtn.addEventListener("click", () => {
+    if (!state.particleWalk) return;
+    state.animFrameFloat = 0;
+    state.animActive = true;
+    renderAnimationAt(0, true);
+  });
+  animScrubber.addEventListener("input", () => {
+    if (!state.particleWalk) return;
+    pauseParticleAnimation();
+    state.animActive = true;
+    state.animFrameFloat = Number(animScrubber.value);
+    renderAnimationAt(state.animFrameFloat, true);
+  });
+  animShowGraphEl.addEventListener("change", () => {
+    if (state.animActive) renderAnimationAt(state.animFrameFloat, false);
+  });
+  animStopBtn.addEventListener("click", () => stopParticleAnimation(true));
 
   // Undo / Clear
   function doUndo() {
@@ -682,6 +1016,7 @@
   document.getElementById("previewSpBtn").addEventListener("click", handlePreviewSuperpixels);
   document.getElementById("segmentBtn").addEventListener("click", handleSegment);
   exportBtn.addEventListener("click", handleExport);
+  window.addEventListener("resize", fitCanvasDisplay);
 
   // Init
   renderClassList();

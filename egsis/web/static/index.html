@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>EGSIS Web — Segmentação Semi-Supervisionada de Imagens</title>
-  <link rel="stylesheet" href="/static/style.css" />
+  <title>EGSIS Web</title>
+  <link rel="stylesheet" href="/static/style.css?v=2" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-badge">EGSIS</span>
-      <span class="brand-title">Exploratory Graph-based Semi-Supervised Image Segmentation</span>
+      <span class="brand-title">Segmentação por Grafos &amp; Passeio de Partículas (LCU)</span>
     </div>
     <div class="status-pill" id="statusPill">Pronto</div>
   </header>
@@ -20,21 +20,48 @@
     <section class="workspace">
       <div class="toolbar">
         <div class="tool-group">
-          <button class="tool-btn active" data-tool="circle" title="Pincel Circular">● Círculo</button>
-          <button class="tool-btn" data-tool="lasso" title="Seleção Lasso (mão livre)">⬠ Lasso</button>
+          <button class="tool-btn active" data-tool="circle" title="Pincel Circular">● Pincel</button>
+          <button class="tool-btn" data-tool="lasso" title="Seleção Lasso">⬠ Lasso</button>
           <button class="tool-btn" data-tool="eraser" title="Borracha">⌫ Borracha</button>
         </div>
 
         <div class="tool-group">
           <label class="inline-label" for="brushRadius">
-            Raio: <span id="brushRadiusVal">12</span>px
+            Raio <span id="brushRadiusVal">12</span>px
           </label>
           <input type="range" id="brushRadius" min="2" max="50" value="12" />
         </div>
 
         <div class="tool-group">
-          <button class="action-btn secondary" id="undoBtn" title="Desfazer (Ctrl+Z)">↶ Desfazer</button>
+          <button class="action-btn secondary" id="undoBtn" title="Desfazer (Ctrl+Z)">↶</button>
           <button class="action-btn secondary" id="clearAnnotBtn" title="Limpar marcações">✕ Limpar</button>
+        </div>
+      </div>
+
+      <!-- Particle Walk Player (visible right above canvas once segmented) -->
+      <div class="anim-bar hidden" id="animBar">
+        <div class="anim-controls">
+          <button class="action-btn primary" id="animPlayBtn" title="Reproduzir / Pausar passeio">⏸ Pausar</button>
+          <button class="action-btn secondary" id="animRestartBtn" title="Voltar à iteração 0">⏮</button>
+          <span class="anim-iter-badge">LCU <strong id="animIterVal">0</strong>/<span id="animMaxIterVal">0</span></span>
+        </div>
+        <input type="range" class="anim-scrubber" id="animScrubber" min="0" max="0" step="1" value="0" />
+        <div class="anim-options">
+          <select id="animSpeed" title="Velocidade">
+            <option value="0.5">0.5×</option>
+            <option value="1" selected>1×</option>
+            <option value="2">2×</option>
+            <option value="4">4×</option>
+          </select>
+          <label class="layer-toggle">
+            <input type="checkbox" id="animLoop" checked />
+            Loop
+          </label>
+          <label class="layer-toggle">
+            <input type="checkbox" id="animShowGraph" />
+            Grafo
+          </label>
+          <button class="small-btn" id="animStopBtn" title="Ver máscara final">Final</button>
         </div>
       </div>
 
@@ -43,6 +70,7 @@
           <canvas id="imgCanvas"></canvas>
           <canvas id="segCanvas"></canvas>
           <canvas id="spCanvas"></canvas>
+          <canvas id="particleCanvas"></canvas>
           <canvas id="annotCanvas"></canvas>
           <canvas id="previewCanvas"></canvas>
         </div>
@@ -53,16 +81,19 @@
       </div>
 
       <div class="layers-bar">
-        <span class="bar-title">Camadas:</span>
         <label class="layer-toggle">
           <input type="checkbox" id="toggleSeg" checked />
           Segmentação
-          <input type="range" id="segOpacity" min="0" max="100" value="48" title="Opacidade da segmentação" />
+          <input type="range" id="segOpacity" min="0" max="100" value="50" title="Opacidade da segmentação" />
         </label>
         <label class="layer-toggle">
-          <input type="checkbox" id="toggleSp" />
+          <input type="checkbox" id="toggleSp" checked />
           Superpixels
-          <input type="range" id="spOpacity" min="0" max="100" value="75" title="Opacidade dos superpixels" />
+          <input type="range" id="spOpacity" min="0" max="100" value="65" title="Opacidade dos superpixels" />
+        </label>
+        <label class="layer-toggle">
+          <input type="checkbox" id="toggleParticles" checked />
+          Partículas
         </label>
         <label class="layer-toggle">
           <input type="checkbox" id="toggleAnnot" checked />
@@ -70,118 +101,116 @@
         </label>
         <label class="layer-toggle">
           <input type="checkbox" id="toggleCutoutPreview" />
-          Preview Recorte PNG
+          Recorte PNG
         </label>
       </div>
     </section>
 
-    <!-- Right: Control Sidebar -->
+    <!-- Right: Compact Sidebar -->
     <aside class="sidebar">
-      <!-- Image Source -->
       <div class="panel">
         <h2>1. Imagem</h2>
         <div class="upload-row">
-          <label class="file-btn" for="fileInput">📁 Carregar Imagem</label>
+          <label class="file-btn" for="fileInput">📁 Abrir</label>
           <input type="file" id="fileInput" accept="image/*" hidden />
-          <select id="sampleSelect" title="Imagens padrão para teste"></select>
+          <select id="sampleSelect" title="Imagens padrão"></select>
         </div>
-        <p class="hint">Arraste uma imagem sobre o canvas ou selecione um exemplo padrão.</p>
       </div>
 
-      <!-- Classes -->
       <div class="panel">
         <div class="panel-header">
-          <h2>2. Classes de Marcação</h2>
+          <h2>2. Classes</h2>
           <button class="small-btn" id="addClassBtn">+ Classe</button>
         </div>
         <div class="class-list" id="classList"></div>
-        <p class="hint">Marque pelo menos 2 classes (ex.: Fundo e Objeto) usando Círculo ou Lasso.</p>
       </div>
 
-      <!-- Model Parameters -->
       <div class="panel">
-        <h2>3. Parâmetros do Modelo</h2>
+        <h2>3. Segmentação &amp; LCU</h2>
 
         <div class="field">
           <label for="spSegments">Superpixels: <span id="spSegmentsVal">600</span></label>
           <input type="range" id="spSegments" min="50" max="1500" step="25" value="600" />
         </div>
 
-        <div class="field-grid">
-          <div class="field">
-            <label for="spCompactness">Compactness: <span id="spCompactnessVal">20</span></label>
-            <input type="range" id="spCompactness" min="1" max="60" step="1" value="20" />
-          </div>
-          <div class="field">
-            <label for="spSigma">Sigma: <span id="spSigmaVal">0.8</span></label>
-            <input type="range" id="spSigma" min="0" max="3" step="0.1" value="0.8" />
-          </div>
-        </div>
-
-        <label class="checkbox-row">
-          <input type="checkbox" id="spSlicZero" />
-          Usar SLICO (compacidade adaptativa)
-        </label>
-
         <div class="field">
-          <label for="featureExtraction">Extração de Features</label>
-          <select id="featureExtraction">
-            <option value="cielab_grad" selected>CIELAB + Gradiente Sobel (v2 - rápido)</option>
-            <option value="comatrix">GLCM / Co-ocorrência (monografia)</option>
-            <option value="gabor">Filtros de Gabor (240 dims)</option>
-          </select>
+          <label for="lcuMaxIter">Iterações LCU: <span id="lcuMaxIterVal">100</span></label>
+          <input type="range" id="lcuMaxIter" min="10" max="300" step="10" value="100" />
         </div>
 
-        <div class="field">
-          <label for="featureSimilarity">Função de Similaridade</label>
-          <select id="featureSimilarity">
-            <option value="adaptive_rbf" selected>Adaptive RBF (v2)</option>
-            <option value="euclidian_exp">Euclidiana Exponencial</option>
-            <option value="euclidian">Euclidiana Inversa</option>
-            <option value="manhattan_log">Manhattan Logarítmica</option>
-            <option value="manhattan_exp">Manhattan Exponencial</option>
-            <option value="cosine">Similaridade de Cosseno</option>
-          </select>
-        </div>
+        <details class="advanced-params">
+          <summary>⚙ Parâmetros avançados</summary>
+          <div class="advanced-body">
+            <div class="field-grid">
+              <div class="field">
+                <label for="spCompactness">Compactness: <span id="spCompactnessVal">20</span></label>
+                <input type="range" id="spCompactness" min="1" max="60" step="1" value="20" />
+              </div>
+              <div class="field">
+                <label for="spSigma">Sigma: <span id="spSigmaVal">0.8</span></label>
+                <input type="range" id="spSigma" min="0" max="3" step="0.1" value="0.8" />
+              </div>
+            </div>
 
-        <div class="field" id="rbfScaleField">
-          <label for="rbfScale">RBF Scale (σ): <span id="rbfScaleVal">0.5</span></label>
-          <input type="range" id="rbfScale" min="0.1" max="2.0" step="0.05" value="0.5" />
-        </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="spSlicZero" />
+              SLICO (compacidade adaptativa)
+            </label>
 
-        <div class="field-grid">
-          <div class="field">
-            <label for="lcuMaxIter">LCU Iterações: <span id="lcuMaxIterVal">100</span></label>
-            <input type="range" id="lcuMaxIter" min="10" max="300" step="10" value="100" />
+            <div class="field">
+              <label for="featureExtraction">Features</label>
+              <select id="featureExtraction">
+                <option value="cielab_grad" selected>CIELAB + Sobel (rápido)</option>
+                <option value="comatrix">GLCM / Co-ocorrência</option>
+                <option value="gabor">Gabor (240 dims)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="featureSimilarity">Similaridade</label>
+              <select id="featureSimilarity">
+                <option value="adaptive_rbf" selected>Adaptive RBF</option>
+                <option value="euclidian_exp">Euclidiana Exponencial</option>
+                <option value="euclidian">Euclidiana Inversa</option>
+                <option value="manhattan_log">Manhattan Log</option>
+                <option value="manhattan_exp">Manhattan Exp</option>
+                <option value="cosine">Cosseno</option>
+              </select>
+            </div>
+
+            <div class="field" id="rbfScaleField">
+              <label for="rbfScale">RBF Scale (σ): <span id="rbfScaleVal">0.5</span></label>
+              <input type="range" id="rbfScale" min="0.1" max="2.0" step="0.05" value="0.5" />
+            </div>
+
+            <div class="field">
+              <label for="lcuComp">Competição (λ): <span id="lcuCompVal">1.0</span></label>
+              <input type="range" id="lcuComp" min="0.1" max="1.0" step="0.1" value="1.0" />
+            </div>
+
+            <div class="checkbox-grid">
+              <label class="checkbox-row">
+                <input type="checkbox" id="lcuWeightedDegree" checked />
+                Grau Ponderado
+              </label>
+              <label class="checkbox-row">
+                <input type="checkbox" id="lcuWeightedVote" checked />
+                Voto por Fluxo
+              </label>
+            </div>
           </div>
-          <div class="field">
-            <label for="lcuComp">Competição: <span id="lcuCompVal">1.0</span></label>
-            <input type="range" id="lcuComp" min="0.1" max="1.0" step="0.1" value="1.0" />
-          </div>
-        </div>
-
-        <div class="checkbox-grid">
-          <label class="checkbox-row">
-            <input type="checkbox" id="lcuWeightedDegree" checked />
-            Grau Ponderado
-          </label>
-          <label class="checkbox-row">
-            <input type="checkbox" id="lcuWeightedVote" checked />
-            Voto por Fluxo
-          </label>
-        </div>
+        </details>
 
         <div class="btn-row">
-          <button class="action-btn secondary" id="previewSpBtn">▦ Ver Superpixels</button>
+          <button class="action-btn secondary" id="previewSpBtn">▦ Superpixels</button>
           <button class="action-btn primary" id="segmentBtn">▶ Segmentar</button>
         </div>
       </div>
 
-      <!-- Selective Export -->
       <div class="panel">
-        <h2>4. Exportar PNG Transparente</h2>
+        <h2>4. Exportar PNG</h2>
         <div id="exportSection" class="export-empty">
-          Execute a segmentação para escolher quais segmentos manter no recorte PNG.
+          Segmente a imagem para escolher as classes do recorte.
         </div>
         <button class="action-btn success full-width" id="exportBtn" disabled>
           ⬇ Baixar PNG Transparente
@@ -190,6 +219,6 @@
     </aside>
   </main>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=2"></script>
 </body>
 </html>

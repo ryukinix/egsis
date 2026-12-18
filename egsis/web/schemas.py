@@ -1,4 +1,4 @@
-from typing import List, Literal
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -29,6 +29,23 @@ class SegmentationParams(SuperpixelParams):
     lcu_max_iter: int = Field(default=100, ge=1, le=500)
     lcu_weighted_degree: bool = True
     lcu_weighted_vote: bool = True
+    record_history: bool = False
+    max_history_frames: int = Field(default=36, ge=5, le=120)
+
+
+class ParticleFrame(BaseModel):
+    iteration: int
+    node_class: List[int]
+    node_energy: List[int]
+    flows: List[List[int]]
+
+
+class ParticleWalkData(BaseModel):
+    centroids: List[List[int]]
+    edges: List[List[int]]
+    segments_png_b64: str
+    max_iter: int
+    frames: List[ParticleFrame]
 
 
 class SampleInfo(BaseModel):
@@ -54,3 +71,4 @@ class SegmentResponse(BaseModel):
     elapsed_ms: float
     mask_png_b64: str
     superpixels_png_b64: str
+    particle_walk: Optional[ParticleWalkData] = None

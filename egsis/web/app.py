@@ -84,8 +84,8 @@ async def segment_image(
         lbl_raw = await labels.read()
         img = service.decode_rgb_image(img_raw)
         lbl = service.decode_label_mask(lbl_raw, (img.shape[0], img.shape[1]))
-        mask, segments, classes, overlay_bytes, elapsed_ms = service.run_segmentation(
-            img, lbl, parsed
+        mask, segments, classes, overlay_bytes, elapsed_ms, particle_walk = (
+            service.run_segmentation(img, lbl, parsed)
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -100,6 +100,7 @@ async def segment_image(
         elapsed_ms=round(elapsed_ms, 2),
         mask_png_b64=service.encode_gray_png_b64(mask),
         superpixels_png_b64=base64.b64encode(overlay_bytes).decode("ascii"),
+        particle_walk=particle_walk,
     )
 
 
