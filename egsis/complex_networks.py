@@ -1,11 +1,10 @@
-from typing import Dict, Set, Callable, Tuple, Optional
+from typing import Dict, Callable, Tuple, Optional
 
 import numpy
 import networkx
 
 from egsis import superpixels
 from egsis import features
-from egsis import labeling
 
 
 def complex_network_from_segments(segments: numpy.ndarray) -> networkx.Graph:
