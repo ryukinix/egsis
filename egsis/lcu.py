@@ -306,7 +306,7 @@ class LabeledComponentUnfolding:
         have sucessfuly passed thorugh edge (i, j) in any direction at
         the current time.
         """
-        S = np.sum((self.N[:, i, j] + self.N[:, j, i]).flatten())
+        S: float = float(np.sum((self.N[:, i, j] + self.N[:, j, i]).flatten()))
         result: float
         if S > 0:
             result = 1 - ((self.N[c][i][j] + self.N[c][j][i]) / S)
@@ -317,8 +317,8 @@ class LabeledComponentUnfolding:
 
     def g(self, G: nx.Graph, c: int) -> np.ndarray:
         """Auxiliar function to compute new particles"""
-        n0_sum = np.sum(self.n0(G)[c].flatten())
-        n_sum = np.sum(self.n[c].flatten())
+        n0_sum: float = float(np.sum(self.n0(G)[c].flatten()))
+        n_sum: float = float(np.sum(self.n[c].flatten()))
         p = self.probability_of_new_particles(G, c)
         g = p * max(0, n0_sum - n_sum)
         return g

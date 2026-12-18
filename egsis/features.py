@@ -1,4 +1,4 @@
-from typing import List, Optional, Literal, Callable
+from typing import Any, List, Optional, Literal, Callable
 
 import numpy as np
 from skimage.color import rgb2lab
@@ -24,7 +24,7 @@ def _feature_extraction_comatrix_channel(channel: np.ndarray) -> np.ndarray:
         graycoprops(glcm, "ASM"),
         graycoprops(glcm, "dissimilarity"),
     ])
-    stat_functions: List[Callable[[np.ndarray], np.ndarray]] = [
+    stat_functions: List[Callable[[np.ndarray], Any]] = [
         np.mean,
         np.median,
         np.var,
