@@ -55,7 +55,7 @@ class LabeledComponentUnfolding:
         self.classes = list(range(1, n_classes + 1))
         self.iterations = 0
         self.G: nx.Graph
-        self.P: nx.Graph
+        self.P: np.ndarray
         self.n: np.ndarray
         self.N: np.ndarray
         self.delta: np.ndarray
@@ -109,13 +109,19 @@ class LabeledComponentUnfolding:
         if (self.iterations+1) % 10 == 0:
             logger.trace(f"== iteration={self.iterations+1}/{self.max_iter}")
 
+        self.P = self.probability(G)
+        next_n = np.zeros_like(self.n)
+        next_N = np.zeros_like(self.N)
+
         for c in range(self.n_classes):
-            self.P = self.probability(G)
             g_c = self.g(G, c)
             nc_product_pc = self.n[c] @ self.P[c]
-            self.N[c] = np.diag(self.n[c]) @ self.P[c]
-            self.n[c] = nc_product_pc + g_c
-            self.delta[c] = self.delta[c] + self.N[c]
+            next_N[c] = np.diag(self.n[c]) @ self.P[c]
+            next_n[c] = nc_product_pc + g_c
+
+        self.N = next_N
+        self.n = next_n
+        self.delta = self.delta + self.N
 
     def unfold(self, G: nx.Graph) -> List[nx.Graph]:
         return [
