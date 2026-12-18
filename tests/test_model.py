@@ -66,3 +66,19 @@ def test_egsis_fit_predict(egsis_model, X, y):
     G = egsis_model.fit_predict(X, y)
 
     assert set(G.nodes[n]["label"] for n in G.nodes) == {1, 2}
+
+
+def test_egsis_v2_cielab_adaptive_rbf_weighted_lcu(X, y):
+    m = model.EGSIS(
+        superpixel_segments=100,
+        superpixel_sigma=0.8,
+        superpixel_compactness=20,
+        feature_extraction="cielab_grad",
+        feature_similarity="adaptive_rbf",
+        lcu_max_iter=50,
+        lcu_weighted_degree=True,
+        lcu_weighted_vote=True,
+    )
+    mask = m.fit_predict_segmentation_mask(X, y)
+    assert mask.shape == y.shape
+    assert set(mask.ravel().tolist()) == {1, 2}

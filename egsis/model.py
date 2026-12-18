@@ -63,24 +63,37 @@ class EGSIS:
         superpixel_segments: int,
         superpixel_sigma: float,
         superpixel_compactness: float,
+        superpixel_slic_zero: bool = False,
         feature_crop_image: bool = True,
         feature_erase_color: Optional[int] = None,
         feature_extraction: features.FeaturesMethods = "comatrix",
         feature_similarity: str = "euclidian",
+        feature_rbf_scale: float = 0.5,
         network_build_method: str = "neighbors",
         lcu_competition_level: float = 1,
-        lcu_max_iter: int = 100
+        lcu_max_iter: int = 100,
+        lcu_weighted_degree: bool = False,
+        lcu_weighted_vote: bool = False,
     ):
         self.superpixel_segments = superpixel_segments
         self.superpixel_sigma = superpixel_sigma
         self.superpixel_compactness = superpixel_compactness
+        self.superpixel_slic_zero = superpixel_slic_zero
         self.feature_extraction = feature_extraction
         self.feature_crop_image = feature_crop_image
         self.feature_erase_color = feature_erase_color
-        self.feature_similarity = similarity_functions[feature_similarity]
+        self.feature_similarity_name = feature_similarity
+        self.feature_similarity = (
+            None
+            if feature_similarity == "adaptive_rbf"
+            else similarity_functions[feature_similarity]
+        )
+        self.feature_rbf_scale = feature_rbf_scale
         self.network_build_method = network_build_method
         self.lcu_competition_level = lcu_competition_level
         self.lcu_max_iter = lcu_max_iter
+        self.lcu_weighted_degree = lcu_weighted_degree
+        self.lcu_weighted_vote = lcu_weighted_vote
         self.G: networkx.Graph
         self.sub_networks: List[networkx.Graph]
         self.segments: numpy.ndarray
@@ -90,7 +103,8 @@ class EGSIS:
             X,
             n_segments=self.superpixel_segments,
             compactness=self.superpixel_compactness,
-            sigma=self.superpixel_sigma
+            sigma=self.superpixel_sigma,
+            slic_zero=self.superpixel_slic_zero,
         )
         # NOTE(@lerax): seg 01 mai 2023 09:47:57
         # segments indexing by 0, keep easier to control nodes vs edges vs numpy
@@ -119,10 +133,16 @@ class EGSIS:
             erase_color=self.feature_erase_color,
         )
         logger.info("Complex networks: feature extraction finished.")
-        complex_networks.compute_edge_weights(
-            graph=G,
-            similarity_function=self.feature_similarity
-        )
+        if self.feature_similarity_name == "adaptive_rbf":
+            complex_networks.compute_edge_weights_adaptive_rbf(
+                graph=G,
+                rbf_scale=self.feature_rbf_scale,
+            )
+        else:
+            complex_networks.compute_edge_weights(
+                graph=G,
+                similarity_function=self.feature_similarity,  # type: ignore
+            )
         logger.info("Complex networks: compute node weights finished.")
         return G
 
@@ -156,7 +176,9 @@ class EGSIS:
         collective_dynamic = lcu.LabeledComponentUnfolding(
             competition_level=self.lcu_competition_level,
             max_iter=self.lcu_max_iter,
-            n_classes=n_classes
+            n_classes=n_classes,
+            weighted_degree=self.lcu_weighted_degree,
+            weighted_vote=self.lcu_weighted_vote,
         )
 
         self.sub_networks = collective_dynamic.fit_predict(self.G)
