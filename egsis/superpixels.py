@@ -30,7 +30,7 @@ def superpixel_centroids(segments: numpy.ndarray) -> Dict[int, List[int]]:
     height, width = segments.shape
     for y in range(height):
         for x in range(width):
-            superpixel = segments[y][x]
+            superpixel = int(segments[y][x])
             point = numpy.array([x, y])
             superpixel_points.setdefault(superpixel, []).append(point)
 

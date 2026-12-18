@@ -1,4 +1,4 @@
-from typing import Dict, Callable, List, Optional
+from typing import Any, Dict, Callable, List, Optional
 
 import numpy
 import networkx
@@ -74,6 +74,8 @@ class EGSIS:
         lcu_max_iter: int = 100,
         lcu_weighted_degree: bool = True,
         lcu_weighted_vote: bool = True,
+        lcu_record_history: bool = False,
+        lcu_max_history_frames: int = 40,
     ):
         self.superpixel_segments = superpixel_segments
         self.superpixel_sigma = superpixel_sigma
@@ -94,6 +96,10 @@ class EGSIS:
         self.lcu_max_iter = lcu_max_iter
         self.lcu_weighted_degree = lcu_weighted_degree
         self.lcu_weighted_vote = lcu_weighted_vote
+        self.lcu_record_history = lcu_record_history
+        self.lcu_max_history_frames = lcu_max_history_frames
+        self.lcu_model: Optional[lcu.LabeledComponentUnfolding] = None
+        self.particle_history: List[Dict[str, Any]] = []
         self.G: networkx.Graph
         self.sub_networks: List[networkx.Graph]
         self.segments: numpy.ndarray
@@ -179,9 +185,13 @@ class EGSIS:
             n_classes=n_classes,
             weighted_degree=self.lcu_weighted_degree,
             weighted_vote=self.lcu_weighted_vote,
+            record_history=self.lcu_record_history,
+            max_history_frames=self.lcu_max_history_frames,
         )
 
+        self.lcu_model = collective_dynamic
         self.sub_networks = collective_dynamic.fit_predict(self.G)
+        self.particle_history = collective_dynamic.history
         self.G_pred = collective_dynamic.classify_vertexes(self.sub_networks)
         logger.info("Dynamic collective LCU: finished.")
 

@@ -17,6 +17,15 @@ dependencies = [
 requires-python = ">=3.9,<3.12"
 readme = "README.md"
 license = {text = "MIT"}
+
+[project.optional-dependencies]
+web = [
+    "fastapi>=0.104.0",
+    "uvicorn[standard]>=0.24.0",
+    "python-multipart>=0.0.6",
+    "httpx>=0.25.0",
+]
+
 [build-system]
 requires = ["pdm-pep517>=1.0.0"]
 build-backend = "pdm.pep517.api"
@@ -28,6 +37,7 @@ target_version = ["py310"]
 
 [tool.mypy]
 ignore_missing_imports = true
+follow_imports = "skip"
 
 [tool.pdm]
 [tool.pdm.dev-dependencies]
@@ -46,12 +56,13 @@ dev = [
 
 [tool.pdm.scripts]
 lint = {composite = ["flake8", "mypy"]}
-test = "pytest -vv -p no:cacheprovider --cov=egsis --cov-report xml:tests/coverage.xml --cov-report term -k"
+test = "pytest -vv -p no:cacheprovider --cov=egsis --cov-report xml:tests/coverage.xml --cov-report term"
 tests = {composite = ["test tests/", "coverage json"]}
 format = "black egsis/ tests/"
 check = {composite = ["lint egsis/", "test tests/"]}
 egsis = {call = "egsis.main:cli"}
 notebook = "jupyter lab"
+web = "uvicorn egsis.web.app:app --host 127.0.0.1 --port 8877"
 
 [tool.pytest.ini_options]
 filterwarnings = [
