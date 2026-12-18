@@ -72,3 +72,20 @@ def test_lcu_bidirectional_transition_matrix():
     # Particles of class 1 cannot enter source of class 2
     assert P[0, 1, 2] == 0
     assert P[1, 1, 0] == 0
+
+
+def test_lcu_particle_generation_rho_sums_to_one():
+    G = nx.Graph()
+    G.add_node(0, label=1)
+    G.add_node(1, label=0)
+    G.add_node(2, label=2)
+    G.add_node(3, label=1)
+    G.add_edges_from([(0, 1, {"weight": 1.0}), (1, 2, {"weight": 1.0}), (1, 3, {"weight": 1.0})])
+    lcu = LCU(n_classes=2, competition_level=1, max_iter=1)
+    lcu.init(G)
+    rho_c0 = lcu.probability_of_new_particles(G, 0)
+    rho_c1 = lcu.probability_of_new_particles(G, 1)
+    assert abs(rho_c0.sum() - 1.0) < 1e-9
+    assert abs(rho_c1.sum() - 1.0) < 1e-9
+    assert rho_c0[1] == 0 and rho_c0[2] == 0
+    assert rho_c1[0] == 0 and rho_c1[1] == 0 and rho_c1[3] == 0

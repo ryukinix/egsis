@@ -178,17 +178,14 @@ class LabeledComponentUnfolding:
         return P
 
     def probability_of_new_particles(self, G: nx.Graph, c: int) -> np.ndarray:
-        # FIXME: review this code based on the paper
-        # equation on page 4
-        node_degrees = [
-            G.degree[node] for node in G.nodes
+        source_degrees = [
+            G.degree[node] if G.nodes[node].get("label", 0) == c + 1 else 0
+            for node in G.nodes
         ]
-        total_degree_sum = sum(node_degrees)
-        p = np.array([
-            degree / total_degree_sum if G.nodes[node]["label"] == c + 1 else 0
-            for node, degree in zip(G.nodes, node_degrees)
-        ])
-        return p
+        class_degree_sum = sum(source_degrees)
+        if class_degree_sum == 0:
+            return np.zeros(len(G.nodes))
+        return np.array([degree / class_degree_sum for degree in source_degrees])
 
     @lru_cache
     def n0(self, G: nx.Graph) -> np.ndarray:
