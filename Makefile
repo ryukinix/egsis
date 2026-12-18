@@ -27,7 +27,9 @@ install: # install locally
 	pdm install
 
 run: build
-	$(DOCKER_RUN) $(PROJECT_NAME)
+	$(DOCKER_RUN) -p 8877:8877 $(PROJECT_NAME)
+
+web: run
 
 pull:
 	$(DOCKER) pull $(DOCKER_REGISTRY)
