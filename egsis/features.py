@@ -1,10 +1,12 @@
 from typing import List, Optional, Literal, Callable
 
 import numpy as np
+from skimage.color import rgb2lab
 from skimage.feature import graycomatrix, graycoprops
+from skimage.filters import sobel
 from egsis.gabor import feature_extraction_gabor
 
-FeaturesMethods = Literal["comatrix", "gabor"]
+FeaturesMethods = Literal["comatrix", "gabor", "cielab_grad"]
 
 
 def _feature_extraction_comatrix_channel(channel: np.ndarray) -> np.ndarray:
@@ -196,3 +198,41 @@ def feature_extraction_segment(
         )
     # logger.debug(f"img: {image_segment}")
     return feature_functions[feature_method](image_segment)
+
+
+def extract_superpixel_features_cielab_grad(
+    img: np.ndarray,
+    segments: np.ndarray,
+    node_ids: Optional[List[int]] = None,
+) -> dict:
+    """Vectorized CIELAB + Sobel gradient statistics strictly inside each superpixel.
+
+    Computes mean and standard deviation of L*, a*, b* and Sobel gradient magnitude
+    per superpixel using np.bincount, then z-score standardizes per image.
+    """
+    if node_ids is None:
+        node_ids = [int(x) for x in np.unique(segments)]
+    max_id = max(node_ids) + 1
+    flat_s = segments.ravel()
+    counts = np.maximum(np.bincount(flat_s, minlength=max_id).astype(np.float64), 1.0)
+
+    lab = rgb2lab(img)
+    grad = sobel(lab[:, :, 0] / 100.0)
+
+    channels = [lab[:, :, 0], lab[:, :, 1], lab[:, :, 2], grad]
+    cols = []
+    for ch in channels:
+        fc = ch.ravel()
+        mean = np.bincount(flat_s, weights=fc, minlength=max_id) / counts
+        mean2 = np.bincount(flat_s, weights=fc * fc, minlength=max_id) / counts
+        std = np.sqrt(np.maximum(mean2 - mean * mean, 0.0))
+        cols.append(mean)
+        cols.append(std)
+
+    F_all = np.stack(cols, axis=1)
+    idx = np.array(node_ids, dtype=np.int64)
+    F = F_all[idx]
+    fstd = F.std(axis=0)
+    fstd[fstd < 1e-8] = 1.0
+    F = (F - F.mean(axis=0)) / fstd
+    return {nid: F[i] for i, nid in enumerate(node_ids)}
