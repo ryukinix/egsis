@@ -1,0 +1,56 @@
+from typing import List, Literal
+
+from pydantic import BaseModel, Field
+
+
+FeatureMethodLiteral = Literal["cielab_grad", "comatrix", "gabor"]
+SimilarityLiteral = Literal[
+    "adaptive_rbf",
+    "euclidian_exp",
+    "euclidian",
+    "manhattan_log",
+    "manhattan_exp",
+    "cosine",
+]
+
+
+class SuperpixelParams(BaseModel):
+    superpixel_segments: int = Field(default=600, ge=10, le=2000)
+    superpixel_sigma: float = Field(default=0.8, ge=0.0, le=5.0)
+    superpixel_compactness: float = Field(default=20.0, ge=0.1, le=100.0)
+    superpixel_slic_zero: bool = False
+
+
+class SegmentationParams(SuperpixelParams):
+    feature_extraction: FeatureMethodLiteral = "cielab_grad"
+    feature_similarity: SimilarityLiteral = "adaptive_rbf"
+    feature_rbf_scale: float = Field(default=0.5, ge=0.05, le=5.0)
+    lcu_competition_level: float = Field(default=1.0, ge=0.0, le=1.0)
+    lcu_max_iter: int = Field(default=100, ge=1, le=500)
+    lcu_weighted_degree: bool = True
+    lcu_weighted_vote: bool = True
+
+
+class SampleInfo(BaseModel):
+    id: str
+    name: str
+    width: int
+    height: int
+
+
+class SuperpixelsResponse(BaseModel):
+    width: int
+    height: int
+    n_superpixels: int
+    elapsed_ms: float
+    superpixels_png_b64: str
+
+
+class SegmentResponse(BaseModel):
+    width: int
+    height: int
+    n_superpixels: int
+    classes: List[int]
+    elapsed_ms: float
+    mask_png_b64: str
+    superpixels_png_b64: str
