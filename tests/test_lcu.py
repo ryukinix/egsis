@@ -168,6 +168,8 @@ def test_lcu_survival_matches_eq_2_9_linear_competition():
         scale_particles=100,
         max_iter=1,
         weighted_degree=False,
+        balanced_budget=False,
+        boundary_attenuation=0.0,
     )
     lcu.fit_predict(G)
     # At t=0: S=0 -> sigma = 1 - 1/2 = 0.5

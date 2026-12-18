@@ -687,10 +687,13 @@
       feature_extraction: document.getElementById("featureExtraction").value,
       feature_similarity: document.getElementById("featureSimilarity").value,
       feature_rbf_scale: Number(document.getElementById("rbfScale").value),
+      feature_border_contrast_weight: document.getElementById("featureBorderContrast").checked,
       lcu_max_iter: Number(document.getElementById("lcuMaxIter").value),
       lcu_competition_level: Number(document.getElementById("lcuComp").value),
       lcu_weighted_degree: document.getElementById("lcuWeightedDegree").checked,
       lcu_weighted_vote: document.getElementById("lcuWeightedVote").checked,
+      lcu_balanced_budget: document.getElementById("lcuBalancedBudget").checked,
+      lcu_boundary_attenuation: Number(document.getElementById("lcuBoundaryAtten").value),
     };
   }
 
@@ -906,6 +909,7 @@
     ["rbfScale", "rbfScaleVal"],
     ["lcuMaxIter", "lcuMaxIterVal"],
     ["lcuComp", "lcuCompVal"],
+    ["lcuBoundaryAtten", "lcuBoundaryAttenVal"],
   ];
   for (const [id, valId, cb] of sliderPairs) {
     const el = document.getElementById(id);

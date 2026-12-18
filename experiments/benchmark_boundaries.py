@@ -19,7 +19,11 @@ DEFAULT_VARIANTS: List[Dict[str, Any]] = [
     {
         "id": "V0",
         "name": "Baseline (master v2)",
-        "params": {},
+        "params": {
+            "lcu_balanced_budget": False,
+            "lcu_boundary_attenuation": 0.0,
+            "feature_border_contrast_weight": False,
+        },
     },
     {
         "id": "V1",
