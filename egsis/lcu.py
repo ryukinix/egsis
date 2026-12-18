@@ -258,6 +258,8 @@ class LabeledComponentUnfolding:
             for j in subnet.nodes:
                 neighbors_classes[c, j] = len(list(subnet.neighbors(j)))
         for node in G_pred.nodes:
+            if G_pred.nodes[node].get("label", 0) != 0:
+                continue
             label = np.argmax(neighbors_classes[:, node], axis=0)
             G_pred.nodes[node]["label"] = label + 1
 

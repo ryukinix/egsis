@@ -116,3 +116,17 @@ def test_lcu_synchronous_step_is_class_order_symmetric():
     d_c0 = lcu.delta[0, 0, 1] + lcu.delta[0, 1, 0]
     d_c1 = lcu.delta[1, 2, 1] + lcu.delta[1, 1, 2]
     assert abs(d_c0 - d_c1) < 1e-9
+
+
+def test_lcu_classify_vertexes_preserves_labeled_sources():
+    G = nx.Graph()
+    G.add_node(0, label=1)
+    G.add_node(1, label=0)
+    G.add_node(2, label=2)  # isolated labeled source of class 2
+    G.add_edge(0, 1, weight=1.0)
+    lcu = LCU(n_classes=2, competition_level=1, max_iter=5)
+    sub_networks = lcu.fit_predict(G)
+    G_pred = lcu.classify_vertexes(sub_networks)
+    assert G_pred.nodes[0]["label"] == 1
+    assert G_pred.nodes[1]["label"] == 1
+    assert G_pred.nodes[2]["label"] == 2
