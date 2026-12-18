@@ -1,4 +1,4 @@
-from typing import Dict, Callable, List
+from typing import Dict, Callable, List, Optional
 
 import numpy
 import networkx
@@ -64,6 +64,7 @@ class EGSIS:
         superpixel_sigma: float,
         superpixel_compactness: float,
         feature_crop_image: bool = True,
+        feature_erase_color: Optional[int] = None,
         feature_extraction: features.FeaturesMethods = "comatrix",
         feature_similarity: str = "euclidian",
         network_build_method: str = "neighbors",
@@ -75,6 +76,7 @@ class EGSIS:
         self.superpixel_compactness = superpixel_compactness
         self.feature_extraction = feature_extraction
         self.feature_crop_image = feature_crop_image
+        self.feature_erase_color = feature_erase_color
         self.feature_similarity = similarity_functions[feature_similarity]
         self.network_build_method = network_build_method
         self.lcu_competition_level = lcu_competition_level
@@ -112,7 +114,9 @@ class EGSIS:
             graph=G,
             img=X,
             segments=segments,
-            feature_method=self.feature_extraction
+            feature_method=self.feature_extraction,
+            crop_image=self.feature_crop_image,
+            erase_color=self.feature_erase_color,
         )
         logger.info("Complex networks: feature extraction finished.")
         complex_networks.compute_edge_weights(
