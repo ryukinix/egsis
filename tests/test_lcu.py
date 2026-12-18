@@ -102,3 +102,17 @@ def test_lcu_n0_no_class_id_bias():
     n0 = lcu.n0(G)
     # Nodes 0 (class 1) and 2 (class 2) have identical degree, so equal initial particles
     assert n0[0, 0] == n0[1, 2]
+
+
+def test_lcu_synchronous_step_is_class_order_symmetric():
+    G = nx.Graph()
+    G.add_node(0, label=1)
+    G.add_node(1, label=0)
+    G.add_node(2, label=2)
+    G.add_edges_from([(0, 1, {"weight": 0.9}), (1, 2, {"weight": 0.9})])
+    lcu = LCU(n_classes=2, competition_level=1, max_iter=5)
+    lcu.fit_predict(G)
+    # By symmetry, total accumulated domination on (0,1) by class 1 must equal (2,1) by class 2
+    d_c0 = lcu.delta[0, 0, 1] + lcu.delta[0, 1, 0]
+    d_c1 = lcu.delta[1, 2, 1] + lcu.delta[1, 1, 2]
+    assert abs(d_c0 - d_c1) < 1e-9
