@@ -60,20 +60,20 @@ class EGSIS:
 
     def __init__(
         self,
-        superpixel_segments: int,
-        superpixel_sigma: float,
-        superpixel_compactness: float,
+        superpixel_segments: int = 600,
+        superpixel_sigma: float = 0.8,
+        superpixel_compactness: float = 20,
         superpixel_slic_zero: bool = False,
         feature_crop_image: bool = True,
         feature_erase_color: Optional[int] = None,
-        feature_extraction: features.FeaturesMethods = "comatrix",
-        feature_similarity: str = "euclidian",
+        feature_extraction: features.FeaturesMethods = "cielab_grad",
+        feature_similarity: str = "adaptive_rbf",
         feature_rbf_scale: float = 0.5,
         network_build_method: str = "neighbors",
         lcu_competition_level: float = 1,
         lcu_max_iter: int = 100,
-        lcu_weighted_degree: bool = False,
-        lcu_weighted_vote: bool = False,
+        lcu_weighted_degree: bool = True,
+        lcu_weighted_vote: bool = True,
     ):
         self.superpixel_segments = superpixel_segments
         self.superpixel_sigma = superpixel_sigma
