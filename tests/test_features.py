@@ -40,6 +40,16 @@ def test_euclidian_similarity(image_a, image_b):
     assert features.euclidian_similarity(image_a, image_b) == expected
 
 
+def test_manhattan_similarity_log():
+    u = numpy.array([1.0, 2.0, 3.0])
+    v = numpy.array([4.0, 6.0, 8.0])
+    assert features.manhattan_similarity_log(u, u) == 1.0
+    sim = features.manhattan_similarity_log(u, v)
+    expected = 1 / (1 + numpy.log(1 + 12.0))
+    assert numpy.isclose(sim, expected)
+    assert 0.0 < sim < 1.0
+
+
 def test_cosine_similarity_success(image_a, image_b):
     expected = 0.7142857142857144
     assert features.cosine_similarity(image_a, image_b) == expected
