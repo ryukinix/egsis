@@ -11,6 +11,7 @@ from egsis.labeling import create_label_matrix
 @pytest.fixture
 def egsis_model():
     return model.EGSIS(
+        superpixel_method="slic",
         superpixel_segments=53,
         superpixel_sigma=0.3,
         superpixel_compactness=40,
@@ -69,7 +70,8 @@ def test_egsis_fit_predict(egsis_model, X, y):
 
 
 def test_egsis_v2_cielab_adaptive_rbf_weighted_lcu(X, y):
-    m = model.EGSIS(superpixel_segments=100, lcu_max_iter=50)
+    m = model.EGSIS(lcu_max_iter=50)
+    assert m.superpixel_method == "felzenszwalb"
     assert m.feature_extraction == "cielab_grad"
     assert m.feature_similarity_name == "adaptive_rbf"
     assert m.lcu_weighted_degree is True

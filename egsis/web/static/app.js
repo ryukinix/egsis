@@ -680,10 +680,13 @@
 
   function collectParams() {
     return {
+      superpixel_method: document.getElementById("spMethod").value,
       superpixel_segments: Number(document.getElementById("spSegments").value),
       superpixel_compactness: Number(document.getElementById("spCompactness").value),
       superpixel_sigma: Number(document.getElementById("spSigma").value),
       superpixel_slic_zero: document.getElementById("spSlicZero").checked,
+      superpixel_felzenszwalb_scale: Number(document.getElementById("fhScale").value),
+      superpixel_felzenszwalb_min_size: Number(document.getElementById("fhMinSize").value),
       feature_extraction: document.getElementById("featureExtraction").value,
       feature_similarity: document.getElementById("featureSimilarity").value,
       feature_rbf_scale: Number(document.getElementById("rbfScale").value),
@@ -904,6 +907,8 @@
   const sliderPairs = [
     ["brushRadius", "brushRadiusVal", (v) => { state.brushRadius = Number(v); }],
     ["spSegments", "spSegmentsVal"],
+    ["fhScale", "fhScaleVal"],
+    ["fhMinSize", "fhMinSizeVal"],
     ["spCompactness", "spCompactnessVal"],
     ["spSigma", "spSigmaVal"],
     ["rbfScale", "rbfScaleVal"],
@@ -919,6 +924,14 @@
       if (cb) cb(el.value);
     });
   }
+
+  function updateSpMethodFields() {
+    const isFh = document.getElementById("spMethod").value === "felzenszwalb";
+    document.getElementById("fhParamsField").style.display = isFh ? "grid" : "none";
+    document.getElementById("spSegmentsField").style.display = isFh ? "none" : "block";
+  }
+  document.getElementById("spMethod").addEventListener("change", updateSpMethodFields);
+  updateSpMethodFields();
 
   document.getElementById("featureSimilarity").addEventListener("change", (e) => {
     document.getElementById("rbfScaleField").style.display =
