@@ -3,6 +3,7 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
+SuperpixelMethodLiteral = Literal["felzenszwalb", "slic", "slico", "watershed"]
 FeatureMethodLiteral = Literal["cielab_grad", "comatrix", "gabor"]
 SimilarityLiteral = Literal[
     "adaptive_rbf",
@@ -15,10 +16,14 @@ SimilarityLiteral = Literal[
 
 
 class SuperpixelParams(BaseModel):
+    superpixel_method: SuperpixelMethodLiteral = "felzenszwalb"
     superpixel_segments: int = Field(default=600, ge=10, le=2000)
     superpixel_sigma: float = Field(default=0.8, ge=0.0, le=5.0)
     superpixel_compactness: float = Field(default=20.0, ge=0.1, le=100.0)
     superpixel_slic_zero: bool = False
+    superpixel_watershed_compactness: float = Field(default=0.001, ge=0.0, le=0.1)
+    superpixel_felzenszwalb_scale: float = Field(default=60.0, ge=5.0, le=500.0)
+    superpixel_felzenszwalb_min_size: int = Field(default=30, ge=5, le=500)
 
 
 class SegmentationParams(SuperpixelParams):

@@ -130,10 +130,14 @@ def run_superpixels(
 ) -> Tuple[np.ndarray, bytes, float]:
     t0 = time.perf_counter()
     model = EGSIS(
+        superpixel_method=params.superpixel_method,
         superpixel_segments=params.superpixel_segments,
         superpixel_sigma=params.superpixel_sigma,
         superpixel_compactness=params.superpixel_compactness,
         superpixel_slic_zero=params.superpixel_slic_zero,
+        superpixel_watershed_compactness=params.superpixel_watershed_compactness,
+        superpixel_felzenszwalb_scale=params.superpixel_felzenszwalb_scale,
+        superpixel_felzenszwalb_min_size=params.superpixel_felzenszwalb_min_size,
     )
     segments = model.build_superpixels(img)
     overlay = build_superpixel_boundaries_rgba(segments)
@@ -201,10 +205,14 @@ def run_segmentation(
 
     t0 = time.perf_counter()
     model = EGSIS(
+        superpixel_method=params.superpixel_method,
         superpixel_segments=params.superpixel_segments,
         superpixel_sigma=params.superpixel_sigma,
         superpixel_compactness=params.superpixel_compactness,
         superpixel_slic_zero=params.superpixel_slic_zero,
+        superpixel_watershed_compactness=params.superpixel_watershed_compactness,
+        superpixel_felzenszwalb_scale=params.superpixel_felzenszwalb_scale,
+        superpixel_felzenszwalb_min_size=params.superpixel_felzenszwalb_min_size,
         feature_extraction=params.feature_extraction,
         feature_similarity=params.feature_similarity,
         feature_rbf_scale=params.feature_rbf_scale,

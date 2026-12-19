@@ -60,10 +60,14 @@ class EGSIS:
 
     def __init__(
         self,
+        superpixel_method: superpixels.SuperpixelMethod = "felzenszwalb",
         superpixel_segments: int = 600,
         superpixel_sigma: float = 0.8,
         superpixel_compactness: float = 20,
         superpixel_slic_zero: bool = False,
+        superpixel_watershed_compactness: float = 0.001,
+        superpixel_felzenszwalb_scale: float = 60.0,
+        superpixel_felzenszwalb_min_size: int = 30,
         feature_crop_image: bool = True,
         feature_erase_color: Optional[int] = None,
         feature_extraction: features.FeaturesMethods = "cielab_grad",
@@ -82,10 +86,14 @@ class EGSIS:
         lcu_record_history: bool = False,
         lcu_max_history_frames: int = 40,
     ):
+        self.superpixel_method = superpixel_method
         self.superpixel_segments = superpixel_segments
         self.superpixel_sigma = superpixel_sigma
         self.superpixel_compactness = superpixel_compactness
         self.superpixel_slic_zero = superpixel_slic_zero
+        self.superpixel_watershed_compactness = superpixel_watershed_compactness
+        self.superpixel_felzenszwalb_scale = superpixel_felzenszwalb_scale
+        self.superpixel_felzenszwalb_min_size = superpixel_felzenszwalb_min_size
         self.feature_extraction = feature_extraction
         self.feature_crop_image = feature_crop_image
         self.feature_erase_color = feature_erase_color
@@ -115,17 +123,17 @@ class EGSIS:
         self.segments: numpy.ndarray
 
     def build_superpixels(self, X) -> numpy.ndarray:
-        segments = superpixels.build_superpixels_from_image(
+        return superpixels.build_superpixels(
             X,
+            method=self.superpixel_method,
             n_segments=self.superpixel_segments,
             compactness=self.superpixel_compactness,
             sigma=self.superpixel_sigma,
             slic_zero=self.superpixel_slic_zero,
+            watershed_compactness=self.superpixel_watershed_compactness,
+            felzenszwalb_scale=self.superpixel_felzenszwalb_scale,
+            felzenszwalb_min_size=self.superpixel_felzenszwalb_min_size,
         )
-        # NOTE(@lerax): seg 01 mai 2023 09:47:57
-        # segments indexing by 0, keep easier to control nodes vs edges vs numpy
-        segments = segments - 1
-        return segments
 
     def build_complex_network(
         self,

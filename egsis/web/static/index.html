@@ -129,8 +129,29 @@
         <h2>3. Segmentação &amp; LCU</h2>
 
         <div class="field">
+          <label for="spMethod">Algoritmo de Superpixels</label>
+          <select id="spMethod">
+            <option value="felzenszwalb" selected>Felzenszwalb (padrão)</option>
+            <option value="watershed">Compact Watershed (rápido)</option>
+            <option value="slic">SLIC</option>
+            <option value="slico">SLICO</option>
+          </select>
+        </div>
+
+        <div class="field" id="spSegmentsField" style="display: none;">
           <label for="spSegments">Superpixels: <span id="spSegmentsVal">600</span></label>
           <input type="range" id="spSegments" min="50" max="1500" step="25" value="600" />
+        </div>
+
+        <div class="field-grid" id="fhParamsField">
+          <div class="field">
+            <label for="fhScale">Escala: <span id="fhScaleVal">60</span></label>
+            <input type="range" id="fhScale" min="15" max="250" step="5" value="60" />
+          </div>
+          <div class="field">
+            <label for="fhMinSize">Tam. Mín.: <span id="fhMinSizeVal">30</span></label>
+            <input type="range" id="fhMinSize" min="10" max="150" step="5" value="30" />
+          </div>
         </div>
 
         <div class="field">
@@ -232,6 +253,6 @@
     </aside>
   </main>
 
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>
